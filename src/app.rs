@@ -358,7 +358,7 @@ impl AppView {
         let connected = self.controller.is_connected();
         let device = match self.controller.state() {
             ConnectionState::Connected(info) => {
-                format!("{} · {}", info.id_label(), info.path.display())
+                format!("{} · {}", info.id_label(), info.display)
             }
             ConnectionState::Unavailable { .. } => "No controller".to_string(),
         };
