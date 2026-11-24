@@ -205,7 +205,7 @@ systemctl --user start loq-rgb.service || true
 .\scripts\install.ps1
 ```
 
-The script builds the release binary, copies it to `%LOCALAPPDATA%\Programs\loq-rgb`, and installs the hidden Startup-folder launcher.
+The script builds the release binary, copies it to `%LOCALAPPDATA%\Programs\loq-rgb`, installs the hidden Startup-folder launcher, and adds a **LOQ RGB Control** Start Menu shortcut.
 
 Manual equivalent:
 

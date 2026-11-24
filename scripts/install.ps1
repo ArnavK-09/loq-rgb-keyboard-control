@@ -18,6 +18,15 @@ try {
         throw "install-startup failed"
     }
 
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcutPath = Join-Path ([Environment]::GetFolderPath("Programs")) "LOQ RGB Control.lnk"
+    $shortcut = $shell.CreateShortcut($shortcutPath)
+    $shortcut.TargetPath = $executable
+    $shortcut.Arguments = "gui"
+    $shortcut.WorkingDirectory = $destination
+    $shortcut.Description = "LOQ RGB Control"
+    $shortcut.Save()
+
     Write-Host ""
     Write-Host "Installed loq-rgb to $destination"
     Write-Host "Run: $executable gui"
