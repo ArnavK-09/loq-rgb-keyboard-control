@@ -3,27 +3,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{HardwareError, descriptor::supports_lighting_feature_report};
-
-const VENDOR_ID: u16 = 0x048d;
-
-const SUPPORTED_PRODUCTS: &[(u16, &str)] = &[
-    (0xc955, "Lenovo Legion 2020 four-zone"),
-    (0xc963, "IdeaPad Gaming 2021 four-zone"),
-    (0xc965, "Lenovo Legion 2021 four-zone"),
-    (0xc973, "IdeaPad Gaming 2022 four-zone"),
-    (0xc975, "Lenovo Legion 2022 four-zone"),
-    (0xc983, "Lenovo LOQ 2023 four-zone"),
-    (0xc984, "Lenovo Legion 2023 four-zone"),
-    (0xc985, "Lenovo Legion Pro 2023 four-zone"),
-    (0xc993, "Lenovo LOQ 2024 four-zone"),
-    (0xc994, "Lenovo Legion 2024 four-zone"),
-    (0xc995, "Lenovo Legion Pro 2024 four-zone"),
-];
+use super::{
+    HardwareError,
+    descriptor::supports_lighting_feature_report,
+    products::{VENDOR_ID, model_for},
+};
 
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
     pub path: PathBuf,
+    pub display: String,
     pub vendor_id: u16,
     pub product_id: u16,
     pub model: &'static str,
@@ -34,10 +23,6 @@ impl DeviceInfo {
     pub fn id_label(&self) -> String {
         format!("{:04x}:{:04x}", self.vendor_id, self.product_id)
     }
-}
-
-pub fn supported_devices() -> &'static [(u16, &'static str)] {
-    SUPPORTED_PRODUCTS
 }
 
 pub fn discover() -> Result<DeviceInfo, HardwareError> {
@@ -74,10 +59,7 @@ fn discover_in(root: &Path) -> Result<DeviceInfo, HardwareError> {
         if vendor_id != VENDOR_ID {
             continue;
         }
-        let Some((_, model)) = SUPPORTED_PRODUCTS
-            .iter()
-            .find(|(product, _)| *product == product_id)
-        else {
+        let Some(model) = model_for(product_id) else {
             continue;
         };
         let descriptor = match fs::read(device_dir.join("report_descriptor")) {
@@ -93,9 +75,11 @@ fn discover_in(root: &Path) -> Result<DeviceInfo, HardwareError> {
             .find_map(|line| line.strip_prefix("HID_NAME="))
             .unwrap_or("ITE RGB keyboard")
             .to_string();
+        let display = format!("/dev/{name}");
 
         return Ok(DeviceInfo {
             path: PathBuf::from("/dev").join(name),
+            display,
             vendor_id,
             product_id,
             model,

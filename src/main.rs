@@ -2,6 +2,9 @@ mod app;
 mod theme;
 mod ui;
 
+#[cfg(target_os = "windows")]
+mod startup;
+
 use std::{error::Error, path::Path, process::ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -33,6 +36,10 @@ enum Command {
     },
     #[command(subcommand)]
     Profile(ProfileCommand),
+    #[cfg(target_os = "windows")]
+    InstallStartup,
+    #[cfg(target_os = "windows")]
+    UninstallStartup,
 }
 
 #[derive(Subcommand)]
@@ -107,6 +114,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         Command::Status => status(),
         Command::Hotkey { all } => hotkey_test(all),
         Command::Profile(command) => profile_command(command),
+        #[cfg(target_os = "windows")]
+        Command::InstallStartup => startup::install(),
+        #[cfg(target_os = "windows")]
+        Command::UninstallStartup => startup::uninstall(),
     }
 }
 
@@ -320,14 +331,14 @@ fn controller_label() -> String {
     let controller = LightingController::connect();
     controller
         .device()
-        .map(|info| info.path.display().to_string())
+        .map(|info| info.display.clone())
         .unwrap_or_else(|| "the keyboard controller".to_string())
 }
 
 fn status() -> Result<(), Box<dyn Error>> {
     let info = discover()?;
     println!("Controller: {} ({})", info.model, info.id_label());
-    println!("Device: {}", info.path.display());
+    println!("Device: {}", info.display);
     println!("HID name: {}", info.hid_name);
     match Ite8295::open(info) {
         Ok(device) => {

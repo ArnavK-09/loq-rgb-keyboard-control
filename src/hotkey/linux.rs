@@ -1,5 +1,7 @@
 use std::{fs, io, mem, os::fd::RawFd, sync::mpsc::Sender, thread};
 
+use super::HotkeyEvent;
+
 const GENL_ID_CTRL: u16 = 0x10;
 const CTRL_CMD_GETFAMILY: u8 = 3;
 const CTRL_ATTR_FAMILY_ID: u16 = 1;
@@ -29,27 +31,7 @@ const LIGHT_PROFILE_GUID: &str = "D320289E-8FEA-41E0-86F9-811D83151B5F";
 const LIGHT_PROFILE_FALLBACK_TYPES: [u32; 3] = [0x00d8, 0x00e6, 0xe600];
 const RECV_BUFFER_BYTES: usize = 8192;
 
-#[derive(Clone, Debug)]
-pub enum HotkeyEvent {
-    Ready,
-    LightProfileChanged,
-    AcpiEvent {
-        device_class: String,
-        bus_id: String,
-        event_type: u32,
-    },
-    Unavailable(String),
-}
-
-pub fn spawn(tx: Sender<HotkeyEvent>) {
-    spawn_with_events(tx, false);
-}
-
-pub fn spawn_verbose(tx: Sender<HotkeyEvent>) {
-    spawn_with_events(tx, true);
-}
-
-fn spawn_with_events(tx: Sender<HotkeyEvent>, verbose: bool) {
+pub fn spawn(tx: Sender<HotkeyEvent>, verbose: bool) {
     thread::spawn(move || {
         if let Err(error) = listen(&tx, verbose) {
             let _ = tx.send(HotkeyEvent::Unavailable(error));

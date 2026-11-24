@@ -1,10 +1,10 @@
-use std::{env, error::Error, path::PathBuf, time::Duration};
+use std::{error::Error, path::PathBuf, time::Duration};
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, ElementId, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Rgba, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, WindowingModes, div, px, rgb, size,
+    WindowDecorations, WindowOptions, div, px, rgb, size,
 };
 use gpui_kit::AppContext as _;
 use gpui_kit::component::{
@@ -37,17 +37,11 @@ const FEATURED_COLORS: [u32; 8] = [
 ];
 
 pub fn run() -> Result<(), Box<dyn Error>> {
-    if env::var_os("WAYLAND_DISPLAY").is_none() && env::var_os("DISPLAY").is_none() {
-        return Err(
-            "No Wayland or X11 display is available. Start the GUI from a graphical session."
-                .into(),
-        );
-    }
-    let application = if env::var_os("DISPLAY").is_some() {
-        gpui_kit::platform::linux(WindowingModes::X11)
-    } else {
-        gpui_kit::application()
-    };
+    #[cfg(target_os = "linux")]
+    ensure_display()?;
+    #[cfg(target_os = "windows")]
+    detach_console();
+    let application = platform_application();
     application.with_assets(gpui_kit::assets::Assets).run(|cx| {
         gpui_kit::init(cx);
         theme::apply(cx);
@@ -75,6 +69,39 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
     });
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_display() -> Result<(), Box<dyn Error>> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+        return Err(
+            "No Wayland or X11 display is available. Start the GUI from a graphical session."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn platform_application() -> gpui::Application {
+    if std::env::var_os("DISPLAY").is_some() {
+        gpui_kit::platform::linux(gpui::WindowingModes::X11)
+    } else {
+        gpui_kit::application()
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn platform_application() -> gpui::Application {
+    gpui_kit::application()
+}
+
+#[cfg(target_os = "windows")]
+fn detach_console() {
+    use windows::Win32::System::Console::FreeConsole;
+    unsafe {
+        let _ = FreeConsole();
+    }
 }
 
 struct AppView {
@@ -274,9 +301,11 @@ impl AppView {
 
     fn persist(&mut self) {
         let Some(path) = &self.config_path else {
-            self.storage_error = Some(
-                "No configuration directory is available. Set HOME or XDG_CONFIG_HOME.".to_string(),
-            );
+            self.storage_error = Some(if cfg!(target_os = "linux") {
+                "No configuration directory is available. Set HOME or XDG_CONFIG_HOME.".to_string()
+            } else {
+                "No configuration directory is available. Set APPDATA or USERPROFILE.".to_string()
+            });
             return;
         };
         match self.config.save(path) {
@@ -404,11 +433,19 @@ impl AppView {
             let (title, detail) = match kind {
                 UnavailableKind::DeviceNotFound => (
                     "Keyboard not found",
-                    "Check `lsusb -d 048d:` and the supported four-zone PIDs.".to_string(),
+                    if cfg!(target_os = "linux") {
+                        "Check `lsusb -d 048d:` and the supported four-zone PIDs.".to_string()
+                    } else {
+                        "Check Device Manager for the Lenovo HID lighting device.".to_string()
+                    },
                 ),
                 UnavailableKind::PermissionDenied => (
                     "Permission denied",
-                    "Install the udev rule, then reconnect.".to_string(),
+                    if cfg!(target_os = "linux") {
+                        "Install the udev rule, then reconnect.".to_string()
+                    } else {
+                        "Close Lenovo Vantage or Legion Toolkit, then reconnect.".to_string()
+                    },
                 ),
                 UnavailableKind::MalformedResponse => (
                     "Invalid controller response",

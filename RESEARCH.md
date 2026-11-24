@@ -177,17 +177,26 @@ The UI never opens a hidraw node. It owns a `LightingController` whose only publ
 
 ## Lenovo profile sync
 
-Lenovo Vantage and Lenovo Legion Toolkit both keep the four RGB preset descriptions in software. Legion Toolkit stores them in `rgb_keyboard.json`, and its controller writes the selected description through the same `0xCC 0x16` feature report used by this project. The keyboard reports a profile counter and 0xE6 WMI event, but no public command writes the four firmware slots.
+Lenovo Vantage and Lenovo Legion Toolkit both keep the four RGB preset descriptions in software. Legion Toolkit stores them in `rgb_keyboard.json`, and its controller writes the selected description through the same `0xCC 0x16` feature report used by this project. The keyboard reports a profile counter and a light-profile WMI event, but no public command writes the four firmware slots. Legion Toolkit subscribes to the light-profile event on Windows as `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI`.
 
 The Linux implementation mirrors the vendor behavior:
 
-- Four app profiles are persisted in XDG config.
+- Four app profiles plus Off are persisted in XDG config.
 - An ACPI generic-netlink listener subscribes to the `acpi_event` multicast group.
 - WMI events with device class `wmi` and bus ID prefix `PNP0C14` advance the app profile when their notify ID matches the Lenovo light-profile GUID (`D320289E-8FEA-41E0-86F9-811D83151B5F`).
 - The notify ID is read from `/sys/bus/wmi/devices/*/notify_id`. On the LOQ 15IRX9 it is `0xD8`; older units used `0xE6`/`0xE600`.
 - The new profile is applied immediately through the HID feature report.
 - The EC's native counter has three on profiles and one off state. The app provides four color profiles plus Off by reapplying its own state after the firmware changes, matching the Vantage/Legion Toolkit ownership model.
 - If netlink setup fails, the GUI reports `Fn sync off` and continues normally.
+
+The Windows implementation uses the same model with platform-native pieces:
+
+- Four app profiles plus Off are persisted in `%APPDATA%\loq-rgb\config.json`.
+- The controller is enumerated through SetupAPI's HID device interfaces and matched by vendor ID plus the shared product-ID table.
+- Feature reports are sent and read with `HidD_SetFeature` / `HidD_GetFeature`, using the same 33-byte `0xCC 0x16` payload.
+- The light-profile event is consumed from the `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` extrinsic WMI class in the `ROOT\WMI` namespace, which is the same class Lenovo Legion Toolkit listens to.
+- If the WMI class or subscription is unavailable, the listener polls the controller's profile byte and treats a change as a shortcut press.
+- Login restore is a hidden VBS launcher in the per-user Startup folder that runs `loq-rgb apply-saved`.
 
 On the LOQ 15IRX9 the lighting-profile shortcut is `Fn+Space`; `Fn+Q` controls performance mode and emits different GameZone events (the observed thermal/smart-fan notify IDs are not the light-profile ID). The listener follows the Lenovo lighting WMI event.
 

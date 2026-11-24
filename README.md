@@ -1,23 +1,34 @@
 # LOQ RGB Control
 
-A native Linux control panel for the four-zone RGB keyboard on Lenovo LOQ laptops.
+A native Linux and Windows control panel for the four-zone RGB keyboard on Lenovo LOQ laptops.
 
 The inspected target is a Lenovo LOQ 15IRX9 (83DV) whose RGB controller enumerates as `048d:c993`, ITE Device(8295). It uses the Lenovo four-zone `0xCC 0x16` HID feature-report protocol. The application also recognizes the other published four-zone Lenovo PIDs from the same protocol family.
 
-The UI is built with GPUI Kit 0.11, which pins GPUI and supplies the styled component layer, color picker, dark theme, and window lifecycle. The hardware layer is a dependency-free hidraw implementation using Linux `HIDIOCSFEATURE` / `HIDIOCGFEATURE` ioctls.
+The UI is built with GPUI Kit 0.11, which pins GPUI and supplies the styled component layer, color picker, dark theme, and window lifecycle. The hardware layer talks to the controller through hidraw ioctls on Linux and through the native HID API (`HidD_*` plus SetupAPI discovery) on Windows.
 
 ## Features
 
 - Four independently editable zones, with a live full-keyboard layout.
-- Four editable Lenovo-style profiles, with Fn+Space sync through the ACPI light-profile event.
+- Four editable Lenovo-style profiles plus Off, with Fn+Space sync through the lighting-profile event.
 - Two hardware brightness levels (the controller does not expose more).
 - Static, breathing, wave-left, wave-right, and hue-cycle firmware effects.
-- Automatic save of the current lighting state to XDG config.
-- Login restoration through a one-shot systemd user service.
-- Graceful handling of missing devices, missing udev permissions, and malformed controller responses.
+- Automatic save of the current lighting state to the per-platform config directory.
+- Login restoration: a one-shot systemd user service on Linux, a hidden Startup-folder launcher on Windows.
+- Graceful handling of missing devices, missing permissions, and malformed controller responses.
 - Dark-only minimal UI with a flat keyboard grid, animated zone transitions, a responsive color picker, and two explicit brightness buttons.
 
+## Platform support
+
+| Platform | Hardware access | Fn+Space sync | Login restore |
+|---|---|---|---|
+| Linux | hidraw + `HIDIOCSFEATURE` / `HIDIOCGFEATURE` | ACPI generic-netlink `acpi_event` | systemd user service |
+| Windows 10/11 x64 | SetupAPI + `HidD_SetFeature` / `HidD_GetFeature` | `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI`, with profile polling fallback | Startup-folder VBS launcher |
+
+The Windows backend is delivered best-effort and has not yet been runtime-tested on the LOQ 15IRX9. The protocol, device IDs, WMI class, and configuration model are shared with the tested Linux implementation.
+
 ## Quick start
+
+### Linux
 
 1. Install the system packages for the distribution and confirm Rust 1.92+ is available.
 2. Run `./scripts/install.sh` from the project root to build, install the udev rule, install the one-shot login service, and add the desktop entry.
@@ -25,7 +36,16 @@ The UI is built with GPUI Kit 0.11, which pins GPUI and supplies the styled comp
 4. Verify hardware access with `loq-rgb status`.
 5. Launch `loq-rgb gui` or open **LOQ RGB Control** from the application menu.
 
-The detailed manual steps and troubleshooting are below.
+### Windows
+
+1. Install Rust 1.92+ with the MSVC toolchain and Visual Studio Build Tools with **Desktop development with C++**.
+2. From the project root run `cargo build --release --locked`.
+3. Copy `target\release\loq-rgb.exe` to a permanent location, for example `%LOCALAPPDATA%\Programs\loq-rgb\loq-rgb.exe`.
+4. Verify hardware access with `loq-rgb status`.
+5. Run `loq-rgb install-startup` to restore the active profile automatically at login.
+6. Launch `loq-rgb gui`, or double-click the executable.
+
+No driver installation and no administrator rights are required. Standard users can open the HID lighting collection.
 
 ## Project layout
 
@@ -35,32 +55,40 @@ src/
   app.rs                  GPUI root view and application orchestration
   theme.rs                dark palette
   controller.rs           UI-facing controller boundary
-  paths.rs                XDG config paths
+  paths.rs                XDG / %APPDATA% config paths
+  startup.rs              Windows Startup-folder login restore
   hardware/
     mod.rs
     descriptor.rs         HID report-descriptor parsing
-    discovery.rs          sysfs hidraw discovery and PID matching
+    products.rs           shared vendor ID and supported PID table
     error.rs              user-facing hardware errors
-    ite8295.rs            hidraw open/ioctl implementation
+    discovery.rs          Linux sysfs hidraw discovery
+    ite8295.rs            Linux hidraw open/ioctl implementation
+    windows.rs            Windows SetupAPI discovery and HID feature reports
     protocol.rs           33-byte report construction
   lighting/
     state.rs              colors, effects, brightness, state validation
   config.rs               four profiles and atomic JSON persistence
-  hotkey.rs               ACPI netlink listener for Lenovo light-profile events
+  hotkey/
+    mod.rs                shared event type and platform dispatch
+    linux.rs              ACPI netlink listener for light-profile events
+    windows.rs            Lenovo WMI event listener with polling fallback
   ui/
     keyboard.rs           abstract four-zone keyboard visualization
 ```
 
-The UI only talks to `LightingController`. It never opens `/dev/hidraw*` or builds a hardware report.
+The UI only talks to `LightingController`. It never opens a hidraw device or builds a hardware report.
 
 ## Requirements
+
+### Linux
 
 - Linux with a graphical Wayland or X11 session.
 - Rust 1.92 or newer.
 - A working Vulkan or OpenGL driver.
 - A supported Lenovo four-zone RGB keyboard.
 
-### Arch Linux / CachyOS packages
+#### Arch Linux / CachyOS packages
 
 ```bash
 sudo pacman -S --needed base-devel clang pkg-config rust wayland libxkbcommon libxcb fontconfig freetype2 vulkan-icd-loader vulkan-validation-layers
@@ -68,7 +96,7 @@ sudo pacman -S --needed base-devel clang pkg-config rust wayland libxkbcommon li
 
 Install the matching Vulkan driver for the machine, for example `nvidia-utils`, `vulkan-radeon`, or `vulkan-intel`.
 
-### Debian / Ubuntu packages
+#### Debian / Ubuntu packages
 
 ```bash
 sudo apt update
@@ -77,15 +105,29 @@ sudo apt install -y build-essential clang pkg-config libfontconfig-dev libwaylan
   libasound2-dev libwebkit2gtk-4.1-dev libvulkan1 mesa-vulkan-drivers
 ```
 
+### Windows
+
+- Windows 10 or 11, x64.
+- Rust 1.92 or newer with `x86_64-pc-windows-msvc`.
+- Visual Studio Build Tools with the C++ workload and a Windows 10/11 SDK.
+- A supported Lenovo four-zone RGB keyboard.
+
+```powershell
+rustup default stable-x86_64-pc-windows-msvc
+cargo build --release --locked
+```
+
 ## Build
 
 ```bash
 cargo build --release --locked
 ```
 
-The binary is `target/release/loq-rgb`.
+The binary is `target/release/loq-rgb` on Linux and `target\release\loq-rgb.exe` on Windows.
 
 ## Hardware access
+
+### Linux
 
 The controller is a hidraw device. The installed rule grants the active desktop session read/write access through `uaccess`, without adding the user to the broad `input` group.
 
@@ -116,7 +158,21 @@ ls -l /dev/hidraw*
 udevadm info -q property -n /dev/hidrawN | grep -E 'ID_VENDOR_ID|ID_MODEL_ID|TAG'
 ```
 
+### Windows
+
+Windows exposes HID feature reports to standard users, so no driver or permission setup is needed. Discovery matches the Lenovo vendor ID and the supported product IDs, then probes the `0xCC` feature report to select the lighting collection.
+
+Verify discovery:
+
+```powershell
+.\loq-rgb.exe status
+```
+
+If discovery fails, confirm the device appears under **Human Interface Devices** in Device Manager, and close Lenovo Vantage or Legion Toolkit while testing.
+
 ## Install
+
+### Linux
 
 The automated installer builds the binary, installs it to `~/.local/bin`, installs the udev rule, installs the systemd user service, and adds the desktop entry and icon.
 
@@ -126,7 +182,7 @@ The automated installer builds the binary, installs it to `~/.local/bin`, instal
 
 The installer enables the one-shot apply service and attempts to run it immediately. It does not launch the GUI. If the active-session ACL is not available yet, log out and back in; the service will run at the next login.
 
-### Manual install
+#### Manual install
 
 ```bash
 cargo build --release --locked
@@ -143,9 +199,31 @@ systemctl --user enable loq-rgb.service
 systemctl --user start loq-rgb.service || true
 ```
 
+### Windows
+
+```powershell
+.\scripts\install.ps1
+```
+
+The script builds the release binary, copies it to `%LOCALAPPDATA%\Programs\loq-rgb`, and installs the hidden Startup-folder launcher.
+
+Manual equivalent:
+
+```powershell
+cargo build --release --locked
+$dest = "$env:LOCALAPPDATA\Programs\loq-rgb"
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
+Copy-Item "target\release\loq-rgb.exe" "$dest\loq-rgb.exe" -Force
+& "$dest\loq-rgb.exe" install-startup
+```
+
+`install-startup` writes a hidden `loq-rgb.vbs` launcher into the current user's Startup folder, which runs `loq-rgb.exe apply-saved` at login without a console window. Re-run it after moving the executable.
+
 ## Login / boot restoration
 
-The keyboard has no reliable persistent storage for software-set colors. The project therefore saves the working state to:
+The keyboard has no reliable persistent storage for software-set colors. The project therefore saves the working state to a per-platform config file.
+
+### Linux
 
 ```text
 $XDG_CONFIG_HOME/loq-rgb/config.json
@@ -167,7 +245,20 @@ journalctl --user -u loq-rgb.service -b
 
 The service is a one-shot process, not a daemon. It exits after sending one HID feature report. It does not need the GUI. If the desktop session does not activate `graphical-session.target`, change the unit's `WantedBy` and `After` targets to `default.target` and run `systemctl --user daemon-reload` again.
 
-Manual reapply:
+### Windows
+
+```text
+%APPDATA%\loq-rgb\config.json
+```
+
+The Startup-folder launcher reapplies the saved state once at login:
+
+```powershell
+.\loq-rgb.exe install-startup
+.\loq-rgb.exe uninstall-startup
+```
+
+### Manual reapply
 
 ```bash
 loq-rgb apply-saved
@@ -179,7 +270,7 @@ loq-rgb apply-saved
 loq-rgb gui
 ```
 
-or launch **LOQ RGB Control** from the desktop application menu.
+or, on Linux, launch **LOQ RGB Control** from the desktop application menu.
 
 No application window is launched by the build, lint, test, or installer steps.
 
@@ -201,20 +292,29 @@ loq-rgb profile power 1 on
 loq-rgb profile name 1 "Night Drive"
 ```
 
+Windows also provides:
+
+```powershell
+loq-rgb install-startup
+loq-rgb uninstall-startup
+```
+
 `status` only discovers the device and reads the firmware profile byte. It does not write lighting state.
 
-`hotkey` listens for the Lenovo lighting-profile WMI event and prints each match; it is the quickest way to confirm which physical shortcut triggers it.
+`hotkey` listens for the Lenovo lighting-profile event and prints each match; it is the quickest way to confirm which physical shortcut triggers it.
 
 ## Profiles and Lenovo hotkey sync
 
-The application implements the same model as Lenovo Vantage and Lenovo Legion Toolkit: four editable profiles are stored in the app config, and the Lenovo light-profile WMI event cycles them.
+The application implements the same model as Lenovo Vantage and Lenovo Legion Toolkit: four editable profiles are stored in the app config, and the Lenovo light-profile event cycles them.
 
 - Selecting a profile applies it to the keyboard immediately.
 - Editing color, brightness, effect, speed, or power updates the active profile and persists it.
-- Pressing the Lenovo lighting-profile key raises an ACPI/WMI event; the app advances through `1 → 2 → 3 → 4 → Off → 1` and applies each state.
-- On the LOQ 15IRX9 the lighting-profile key is `Fn+Space`. `Fn+Q` is the performance-mode shortcut, not the RGB-profile shortcut. The app discovers the notify ID for the Lenovo light-profile WMI GUID from sysfs; on this unit it is `0xD8`.
-- The `Fn+Space` indicator in the profile row shows whether the ACPI listener is active.
-- The embedded controller's own cycle is three built-in lighting profiles plus off. While the app is running, its ACPI listener owns the shortcut and cycles the four app profiles plus Off. With the app closed, only the controller's native three-profiles-plus-off cycle is visible.
+- Pressing the Lenovo lighting-profile key raises an event; the app advances through `1 → 2 → 3 → 4 → Off → 1` and applies each state.
+- On the LOQ 15IRX9 the lighting-profile key is `Fn+Space`. `Fn+Q` is the performance-mode shortcut, not the RGB-profile shortcut.
+- On Linux the app discovers the notify ID for the Lenovo light-profile WMI GUID from sysfs; on this unit it is `0xD8`.
+- On Windows the app subscribes to `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI`. If that class is unavailable, it falls back to polling the controller's profile byte.
+- The Fn+Space indicator in the profile row shows whether the listener is active.
+- The embedded controller's own cycle is three built-in lighting profiles plus off. While the app is running, its listener owns the shortcut and cycles the four app profiles plus Off. With the app closed, only the controller's native three-profiles-plus-off cycle is visible.
 
 This is not firmware profile programming. Lenovo Vantage and Legion Toolkit also keep the four preset descriptions in software; the controller exposes a profile counter and a live lighting state, but no public HID command for writing the four firmware profile slots. The app does not fake that capability.
 
@@ -224,7 +324,9 @@ Test the event listener directly:
 ./target/release/loq-rgb hotkey
 ```
 
-Press `Fn+Space` or `Fn+Q`. A matching event prints `Light-profile event received.`
+Press `Fn+Space`. A matching event prints `Light-profile event received.`
+
+If another Lenovo utility is running, close it first so it does not compete for the shortcut or the HID handle.
 
 ### Profile CLI
 
@@ -257,9 +359,9 @@ Editing the active profile applies it immediately. Editing an inactive profile s
 
 ## State and persistence
 
-- The four profile descriptions and the active profile index are stored in the XDG config file.
+- The four profile descriptions, the active profile index, and the Off state are stored in the config file.
 - Color, brightness, effect, speed, and power changes apply to the keyboard immediately.
-- The one-shot login service reapplies the active profile after login.
+- The login mechanism reapplies the active profile or Off state after login.
 - Older single-state config files migrate into Profile 1 on load.
 
 ## Hardware behavior notes
@@ -272,19 +374,32 @@ Editing the active profile applies it immediately. Editing an inactive profile s
 
 ## Troubleshooting
 
-- `No supported Lenovo four-zone RGB keyboard was found`: check `lsusb -d 048d:`. The application supports the four-zone `c955`-`c995` family. HID LampArray models such as `048d:c693` use a different protocol and are unsupported.
-- `Permission denied`: install the udev rule, run `sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw`, then log out and back in.
+- `No supported Lenovo four-zone RGB keyboard was found`: on Linux check `lsusb -d 048d:`; on Windows check Device Manager. The application supports the four-zone `c955`-`c995` family. HID LampArray models such as `048d:c693` use a different protocol and are unsupported.
+- `Permission denied` on Linux: install the udev rule, run `sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw`, then log out and back in.
+- `Permission denied` on Windows: close Lenovo Vantage or Legion Toolkit, then reconnect.
 - `No Wayland or X11 display is available`: launch the GUI from the desktop session, not a bare TTY.
-- GUI starts but the keyboard ignores changes: check `loq-rgb status`, confirm `Access: read/write`, and verify the ACPI listener with `loq-rgb hotkey`.
-- Login restore failed: inspect `journalctl --user -u loq-rgb.service -b`, then run `loq-rgb apply-saved` manually.
+- GUI starts but the keyboard ignores changes: check `loq-rgb status`, confirm `Access: read/write`, and verify the listener with `loq-rgb hotkey`.
+- Fn+Space does not change the profile: confirm the app window is running, then run `loq-rgb hotkey` and press the key once. On Windows, verify the WMI event class exists with `Get-CimClass -Namespace root/WMI -ClassName LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT`.
+- Login restore failed on Linux: inspect `journalctl --user -u loq-rgb.service -b`, then run `loq-rgb apply-saved` manually.
+- Login restore failed on Windows: confirm `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\loq-rgb.vbs` exists and points at the current executable.
 
 ## Uninstall
+
+### Linux
 
 ```bash
 ./scripts/uninstall.sh
 ```
 
 This removes the binary, udev rule, service, desktop entry, and icon. It leaves the user configuration in place.
+
+### Windows
+
+```powershell
+.\scripts\uninstall.ps1
+```
+
+Or run `loq-rgb uninstall-startup` and delete the executable. The configuration stays in `%APPDATA%\loq-rgb`.
 
 ## Verification
 
@@ -297,4 +412,11 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-All source files are comment-free, no Git metadata is present, and the GUI was not repeatedly launched during development.
+The Windows backend is also cross-checked with:
+
+```bash
+cargo check --target x86_64-pc-windows-gnu
+cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+```
+
+All source files are comment-free.
