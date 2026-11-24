@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LOQ RGB Control
+GenericName=Keyboard Lighting
+Comment=Four-zone RGB keyboard control for Lenovo LOQ laptops
+Exec=loq-rgb gui
+Icon=loq-rgb
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=RGB;keyboard;lighting;Lenovo;LOQ;
+StartupNotify=true

@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply saved LOQ RGB keyboard lighting
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/loq-rgb apply-saved
+TimeoutStartSec=10
+
+[Install]
+WantedBy=graphical-session.target
