@@ -47,9 +47,14 @@ fn shortcut_path() -> Result<PathBuf, Box<dyn Error>> {
         .join(SHORTCUT_NAME))
 }
 
-fn script(executable: &Path) -> String {
-    format!(
+fn script(executable: &Path) -> Vec<u8> {
+    let text = format!(
         "Set shell = CreateObject(\"WScript.Shell\")\r\nshell.Run \"\"\"{}\"\" apply-saved\", 0, False\r\n",
         executable.display()
-    )
+    );
+    let mut bytes = vec![0xff, 0xfe];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
 }
