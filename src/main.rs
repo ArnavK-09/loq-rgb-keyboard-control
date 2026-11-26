@@ -120,6 +120,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         Command::InstallStartup => startup::install(),
         #[cfg(target_os = "windows")]
         Command::UninstallStartup => startup::uninstall(),
+        #[cfg(target_os = "windows")]
+        Command::Diagnose => diagnose(),
     }
 }
 
@@ -364,4 +366,31 @@ fn supported_ids() -> String {
         .map(|(product, _)| format!("{product:04x}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(target_os = "windows")]
+fn diagnose() -> Result<(), Box<dyn Error>> {
+    let info = discover()?;
+    println!("Controller: {} ({})", info.model, info.id_label());
+    println!("Device: {}", info.display);
+    println!("HID name: {}", info.hid_name);
+    match Ite8295::open(info) {
+        Ok(device) => {
+            match device.read_profile() {
+                Ok(profile) => println!("Firmware profile: {profile}"),
+                Err(error) => println!("Firmware profile: unavailable ({error})"),
+            }
+            match device.feature_report_length() {
+                Some(length) => println!("Feature report: {length} bytes"),
+                None => println!("Feature report: unavailable"),
+            }
+        }
+        Err(error) => println!("Access: {error}"),
+    }
+    match loq_rgb::light_control::take_ownership() {
+        Ok(()) => println!("Light control: software ownership acquired"),
+        Err(error) => println!("Light control: {error}"),
+    }
+    println!("Supported IDs: {}", supported_ids());
+    Ok(())
 }

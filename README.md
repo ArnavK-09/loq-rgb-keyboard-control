@@ -298,7 +298,10 @@ Windows also provides:
 ```powershell
 loq-rgb install-startup
 loq-rgb uninstall-startup
+loq-rgb diagnose
 ```
+
+`diagnose` prints the selected HID collection, its feature-report length, the firmware profile byte, and whether light-control ownership could be acquired. It is the quickest way to check why Windows preset writes are being ignored.
 
 `status` only discovers the device and reads the firmware profile byte. It does not write lighting state.
 

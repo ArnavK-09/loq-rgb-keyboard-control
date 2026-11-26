@@ -200,6 +200,10 @@ impl Ite8295 {
         }
         Ok(payload[1])
     }
+
+    pub fn feature_report_length(&self) -> Option<u16> {
+        feature_report_length(self.handle)
+    }
 }
 
 impl Drop for Ite8295 {
