@@ -1,4 +1,10 @@
-use std::{error::Error, path::PathBuf, time::Duration};
+use std::{
+    collections::hash_map::DefaultHasher,
+    error::Error,
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, ElementId, FontWeight, Hsla, InteractiveElement as _,
@@ -20,6 +26,7 @@ use loq_rgb::{
     config::{Config, ConfigError, PROFILE_COUNT},
     controller::{ConnectionState, LightingController, UnavailableKind},
     hotkey::{self, HotkeyEvent},
+    hotkey_lock::HotkeyLock,
     lighting::{Brightness, Effect, LightingState, Rgb, ZONE_COUNT},
     paths,
 };
@@ -107,6 +114,7 @@ fn detach_console() {
 struct AppView {
     config: Config,
     config_path: Option<PathBuf>,
+    config_signature: u64,
     controller: LightingController,
     storage_error: Option<String>,
     zone_pickers: [gpui::Entity<ColorPickerState>; ZONE_COUNT],
@@ -116,6 +124,7 @@ struct AppView {
     effect_phase: f32,
     fn_sync: FnSyncState,
     transition_id: u64,
+    _hotkey_lock: Option<HotkeyLock>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -125,6 +134,13 @@ impl AppView {
         config.normalize();
         let mut controller = LightingController::connect();
         let _ = controller.apply(&config.effective_state());
+
+        let (hotkey_lock, owns_hotkeys) = match HotkeyLock::try_acquire() {
+            Ok(Some(lock)) => (Some(lock), true),
+            Ok(None) => (None, false),
+            Err(_) => (None, true),
+        };
+        let config_signature = config_path.as_deref().and_then(signature_of).unwrap_or(0);
 
         let zone_pickers = [
             new_picker(window, cx, config.state().zones[0]),
@@ -150,6 +166,7 @@ impl AppView {
         let view = Self {
             config,
             config_path,
+            config_signature,
             controller,
             storage_error,
             zone_pickers,
@@ -157,12 +174,21 @@ impl AppView {
             visual_colors,
             visual_brightness,
             effect_phase: 0.0,
-            fn_sync: FnSyncState::Starting,
+            fn_sync: if owns_hotkeys {
+                FnSyncState::Starting
+            } else {
+                FnSyncState::Ready
+            },
             transition_id: 0,
+            _hotkey_lock: hotkey_lock,
             _subscriptions: subscriptions,
         };
         Self::start_effect_animation(cx);
-        Self::start_hotkey_sync(cx);
+        if owns_hotkeys {
+            Self::start_hotkey_sync(cx);
+        } else {
+            Self::start_config_watch(cx);
+        }
         view
     }
 
@@ -170,6 +196,7 @@ impl AppView {
         let (sender, receiver) = std::sync::mpsc::channel();
         hotkey::spawn(sender);
         cx.spawn(async move |weak, cx| {
+            let mut last_change: Option<Instant> = None;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(80))
@@ -189,12 +216,55 @@ impl AppView {
                             });
                         }
                         HotkeyEvent::LightProfileChanged => {
+                            let now = Instant::now();
+                            if last_change.is_some_and(|last| {
+                                now.duration_since(last) < Duration::from_millis(250)
+                            }) {
+                                continue;
+                            }
+                            last_change = Some(now);
                             let _ = weak.update_in(cx, |this, window, cx| {
                                 this.advance_profile(window, cx);
                             });
                         }
                         HotkeyEvent::AcpiEvent { .. } => {}
                     }
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn start_config_watch(cx: &mut Context<Self>) {
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(350))
+                    .await;
+                let updated = weak.update_in(cx, |this, window, cx| {
+                    let Some(path) = this.config_path.clone() else {
+                        return false;
+                    };
+                    let Some(signature) = signature_of(&path) else {
+                        return true;
+                    };
+                    if signature == this.config_signature {
+                        return true;
+                    }
+                    let Ok(mut config) = Config::load(&path) else {
+                        return true;
+                    };
+                    config.normalize();
+                    this.config = config;
+                    this.config_signature = signature;
+                    this.sync_profile_controls(window, cx);
+                    let (colors, brightness) = visual_target(this.config.effective_state());
+                    this.animate_to(colors, brightness, cx);
+                    cx.notify();
+                    true
+                });
+                if !matches!(updated, Ok(true)) {
+                    break;
                 }
             }
         })
@@ -311,7 +381,10 @@ impl AppView {
             return;
         };
         match self.config.save(path) {
-            Ok(()) => self.storage_error = None,
+            Ok(()) => {
+                self.storage_error = None;
+                self.config_signature = signature_of(path).unwrap_or(0);
+            }
             Err(error) => self.storage_error = Some(error.to_string()),
         }
     }
@@ -899,6 +972,13 @@ fn load_config() -> (Option<PathBuf>, Config, Option<String>) {
         }
         Err(error) => (Some(path), Config::default(), Some(error.to_string())),
     }
+}
+
+fn signature_of(path: &Path) -> Option<u64> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    Some(hasher.finish())
 }
 
 fn visual_target(state: LightingState) -> ([Hsla; ZONE_COUNT], f32) {

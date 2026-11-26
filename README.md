@@ -14,6 +14,7 @@ The UI is built with GPUI Kit 0.11, which pins GPUI and supplies the styled comp
 - Static, breathing, wave-left, wave-right, and hue-cycle firmware effects.
 - Automatic save of the current lighting state to the per-platform config directory.
 - Login restoration: a one-shot systemd user service on Linux, a hidden Startup-folder launcher on Windows.
+- Background Fn+Space sync on Linux, so the shortcut keeps working and persists state with the GUI closed.
 - Graceful handling of missing devices, missing permissions, and malformed controller responses.
 - Dark-only minimal UI with a flat keyboard grid, animated zone transitions, a responsive color picker, and two explicit brightness buttons.
 
@@ -21,7 +22,7 @@ The UI is built with GPUI Kit 0.11, which pins GPUI and supplies the styled comp
 
 | Platform | Hardware access | Fn+Space sync | Login restore |
 |---|---|---|---|
-| Linux | hidraw + `HIDIOCSFEATURE` / `HIDIOCGFEATURE` | ACPI generic-netlink `acpi_event` | systemd user service |
+| Linux | hidraw + `HIDIOCSFEATURE` / `HIDIOCGFEATURE` | ACPI generic-netlink `acpi_event`, kept alive by the sync daemon | systemd user service plus sync daemon |
 | Windows 10/11 x64 | SetupAPI + `HidD_SetFeature` / `HidD_GetFeature` | `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI` | Startup-folder VBS launcher |
 
 The Windows backend is delivered best-effort and has not yet been runtime-tested on the LOQ 15IRX9. The protocol, device IDs, WMI class, and configuration model are shared with the tested Linux implementation.
@@ -58,6 +59,7 @@ src/
   paths.rs                XDG / %APPDATA% config paths
   startup.rs              Windows Startup-folder login restore
   light_control.rs        Windows EC light-control ownership via WMI
+  hotkey_lock.rs          single-listener lock shared by the GUI and sync daemon
   hardware/
     mod.rs
     descriptor.rs         HID report-descriptor parsing
@@ -175,7 +177,7 @@ If discovery fails, confirm the device appears under **Human Interface Devices**
 
 ### Linux
 
-The automated installer builds the binary, installs it to `~/.local/bin`, installs the udev rule, installs the systemd user service, and adds the desktop entry and icon.
+The automated installer builds the binary, installs it to `~/.local/bin`, installs the udev rule, installs the one-shot login service and the background hotkey sync daemon, and adds the desktop entry and icon.
 
 ```bash
 ./scripts/install.sh
@@ -236,7 +238,7 @@ or, when `XDG_CONFIG_HOME` is unset:
 ~/.config/loq-rgb/config.json
 ```
 
-The user service reapplies that state once after login:
+The one-shot user service reapplies that state once after login:
 
 ```bash
 systemctl --user status loq-rgb.service
@@ -244,7 +246,17 @@ systemctl --user restart loq-rgb.service
 journalctl --user -u loq-rgb.service -b
 ```
 
-The service is a one-shot process, not a daemon. It exits after sending one HID feature report. It does not need the GUI. If the desktop session does not activate `graphical-session.target`, change the unit's `WantedBy` and `After` targets to `default.target` and run `systemctl --user daemon-reload` again.
+The background sync daemon keeps listening for the Lenovo light-profile key while the GUI is closed. It advances and persists the profile on every press:
+
+```bash
+systemctl --user status loq-rgb-sync.service
+systemctl --user restart loq-rgb-sync.service
+journalctl --user -u loq-rgb-sync.service -b
+```
+
+Both units are user services. The apply unit is a one-shot process that exits after sending one HID feature report. The sync daemon stays running and only handles the hotkey. The GUI detects the daemon and stops listening itself, reloading the config whenever the daemon changes it, so a key press is never counted twice. If the daemon is not installed, the GUI falls back to handling the hotkey itself.
+
+If the desktop session does not activate `graphical-session.target`, change the units' `WantedBy` and `After` targets to `default.target` and run `systemctl --user daemon-reload` again.
 
 ### Windows
 
@@ -280,6 +292,7 @@ No application window is launched by the build, lint, test, or installer steps.
 ```bash
 loq-rgb gui
 loq-rgb apply-saved
+loq-rgb sync
 loq-rgb status
 loq-rgb hotkey
 loq-rgb profile list
@@ -292,6 +305,8 @@ loq-rgb profile speed 1 3
 loq-rgb profile power 1 on
 loq-rgb profile name 1 "Night Drive"
 ```
+
+`sync` is the long-running background daemon used by `loq-rgb-sync.service`. It applies the saved state on start, listens for the Lenovo light-profile key, and persists each change. Running it manually is mainly for diagnosis; normally systemd starts it at login.
 
 Windows also provides:
 
@@ -318,7 +333,9 @@ The application implements the same model as Lenovo Vantage and Lenovo Legion To
 - On Linux the app discovers the notify ID for the Lenovo light-profile WMI GUID from sysfs; on this unit it is `0xD8`.
 - On Windows the app subscribes to `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI` and takes EC light-control ownership through `LENOVO_GAMEZONE_DATA.SetLightControlOwner`, matching Lenovo Legion Toolkit.
 - The Fn+Space indicator in the profile row shows whether the listener is active.
-- The embedded controller's own cycle is three built-in lighting profiles plus off. While the app is running, its listener owns the shortcut and cycles the four app profiles plus Off. With the app closed, only the controller's native three-profiles-plus-off cycle is visible.
+- On Linux the `loq-rgb-sync.service` daemon owns the shortcut whenever the GUI is not the listener. Presses advance the saved profiles even when the GUI is closed, so opening the GUI re-applies the same state instead of an older one.
+- Repeated events within 250 ms are ignored, so a press/release pair cannot skip Off or double-advance.
+- The embedded controller's own cycle is three built-in lighting profiles plus off. With the sync daemon installed, the app owns the shortcut continuously. Without the daemon and with the GUI closed, only the controller's native three-profiles-plus-off cycle is visible.
 
 This is not firmware profile programming. Lenovo Vantage and Legion Toolkit also keep the four preset descriptions in software; the controller exposes a profile counter and a live lighting state, but no public HID command for writing the four firmware profile slots. The app does not fake that capability.
 
@@ -386,6 +403,9 @@ Editing the active profile applies it immediately. Editing an inactive profile s
 - Windows presets change in the app but not on the keyboard: close Lenovo Vantage and Legion Toolkit, then press Reconnect. The app selects the HID collection with a 33-byte feature report and calls `SetLightControlOwner`; another Lenovo service holding the lighting will block both.
 - Fn+Space does not change the profile: confirm the app window is running, then run `loq-rgb hotkey` and press the key once. On Windows, verify the WMI event class exists with `Get-CimClass -Namespace root/WMI -ClassName LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT`.
 - Login restore failed on Linux: inspect `journalctl --user -u loq-rgb.service -b`, then run `loq-rgb apply-saved` manually.
+- Fn+Space works with the GUI open but not after closing it: the sync daemon is not running. Check `systemctl --user status loq-rgb-sync.service` and `journalctl --user -u loq-rgb-sync.service -b`, then `systemctl --user restart loq-rgb-sync.service`.
+- The keyboard turns on or returns to an old preset when opening the GUI: without the sync daemon, presses made while the GUI was closed were never saved, so opening the GUI re-applies the older config. Install and enable `loq-rgb-sync.service` (or re-run `./scripts/install.sh`) to keep the config current.
+- A key press advances two presets or does not stay on Off: verify only one listener is running. `pgrep -af 'loq-rgb'` should show either the GUI or `loq-rgb sync`, not two listeners; the shared lock prevents this once the daemon is installed.
 - Login restore failed on Windows: confirm `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\loq-rgb.vbs` exists and points at the current executable.
 
 ## Uninstall

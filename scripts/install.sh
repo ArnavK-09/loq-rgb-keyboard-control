@@ -12,12 +12,15 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=hidraw
 
 install -Dm644 "$ROOT/packaging/loq-rgb.service" "$HOME/.config/systemd/user/loq-rgb.service"
+install -Dm644 "$ROOT/packaging/loq-rgb-sync.service" "$HOME/.config/systemd/user/loq-rgb-sync.service"
 install -Dm644 "$ROOT/packaging/loq-rgb.desktop" "$HOME/.local/share/applications/loq-rgb.desktop"
 install -Dm644 "$ROOT/assets/loq-rgb.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/loq-rgb.svg"
 
 systemctl --user daemon-reload
 systemctl --user enable loq-rgb.service
 systemctl --user start loq-rgb.service || true
+systemctl --user enable loq-rgb-sync.service
+systemctl --user restart loq-rgb-sync.service || true
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$HOME/.local/share/applications"
