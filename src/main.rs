@@ -373,6 +373,7 @@ fn diagnose() -> Result<(), Box<dyn Error>> {
     let info = discover()?;
     println!("Controller: {} ({})", info.model, info.id_label());
     println!("Device: {}", info.display);
+    println!("Path: {}", info.path.display());
     println!("HID name: {}", info.hid_name);
     match Ite8295::open(info) {
         Ok(device) => {
@@ -381,7 +382,10 @@ fn diagnose() -> Result<(), Box<dyn Error>> {
                 Err(error) => println!("Firmware profile: unavailable ({error})"),
             }
             match device.feature_report_length() {
-                Some(length) => println!("Feature report: {length} bytes"),
+                Some(length) => println!(
+                    "Feature report: {length} bytes (expected {})",
+                    loq_rgb::hardware::REPORT_LEN
+                ),
                 None => println!("Feature report: unavailable"),
             }
         }
