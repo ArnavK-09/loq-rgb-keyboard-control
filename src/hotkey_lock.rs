@@ -1,10 +1,4 @@
-use std::{
-    fs,
-    fs::File,
-    io,
-    os::fd::AsRawFd,
-    path::PathBuf,
-};
+use std::{fs, fs::File, io, os::fd::AsRawFd, path::PathBuf};
 
 pub struct HotkeyLock {
     file: File,
