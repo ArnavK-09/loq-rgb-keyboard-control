@@ -211,12 +211,14 @@ impl AppView {
 
     fn select_profile(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.select(index).is_ok() {
+            self.controller.take_ownership();
             self.sync_profile_controls(window, cx);
             self.after_change(cx);
         }
     }
 
     fn advance_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.controller.take_ownership();
         self.config.advance();
         self.sync_profile_controls(window, cx);
         self.after_change(cx);

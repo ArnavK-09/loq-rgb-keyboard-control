@@ -22,7 +22,7 @@ The UI is built with GPUI Kit 0.11, which pins GPUI and supplies the styled comp
 | Platform | Hardware access | Fn+Space sync | Login restore |
 |---|---|---|---|
 | Linux | hidraw + `HIDIOCSFEATURE` / `HIDIOCGFEATURE` | ACPI generic-netlink `acpi_event` | systemd user service |
-| Windows 10/11 x64 | SetupAPI + `HidD_SetFeature` / `HidD_GetFeature` | `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI`, with profile polling fallback | Startup-folder VBS launcher |
+| Windows 10/11 x64 | SetupAPI + `HidD_SetFeature` / `HidD_GetFeature` | `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI` | Startup-folder VBS launcher |
 
 The Windows backend is delivered best-effort and has not yet been runtime-tested on the LOQ 15IRX9. The protocol, device IDs, WMI class, and configuration model are shared with the tested Linux implementation.
 
@@ -57,6 +57,7 @@ src/
   controller.rs           UI-facing controller boundary
   paths.rs                XDG / %APPDATA% config paths
   startup.rs              Windows Startup-folder login restore
+  light_control.rs        Windows EC light-control ownership via WMI
   hardware/
     mod.rs
     descriptor.rs         HID report-descriptor parsing
@@ -72,7 +73,7 @@ src/
   hotkey/
     mod.rs                shared event type and platform dispatch
     linux.rs              ACPI netlink listener for light-profile events
-    windows.rs            Lenovo WMI event listener with polling fallback
+    windows.rs            Lenovo WMI light-profile listener
   ui/
     keyboard.rs           abstract four-zone keyboard visualization
 ```
@@ -160,7 +161,7 @@ udevadm info -q property -n /dev/hidrawN | grep -E 'ID_VENDOR_ID|ID_MODEL_ID|TAG
 
 ### Windows
 
-Windows exposes HID feature reports to standard users, so no driver or permission setup is needed. Discovery matches the Lenovo vendor ID and the supported product IDs, then probes the `0xCC` feature report to select the lighting collection.
+Windows exposes HID feature reports to standard users, so no driver or permission setup is needed. Discovery matches the Lenovo vendor ID and the supported product IDs, then selects the HID collection whose feature report is 33 bytes, which is the lighting collection. The app also takes EC light-control ownership through `LENOVO_GAMEZONE_DATA.SetLightControlOwner` before applying state, so the keyboard does not stay under firmware/Vantage control.
 
 Verify discovery:
 
@@ -312,7 +313,7 @@ The application implements the same model as Lenovo Vantage and Lenovo Legion To
 - Pressing the Lenovo lighting-profile key raises an event; the app advances through `1 → 2 → 3 → 4 → Off → 1` and applies each state.
 - On the LOQ 15IRX9 the lighting-profile key is `Fn+Space`. `Fn+Q` is the performance-mode shortcut, not the RGB-profile shortcut.
 - On Linux the app discovers the notify ID for the Lenovo light-profile WMI GUID from sysfs; on this unit it is `0xD8`.
-- On Windows the app subscribes to `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI`. If that class is unavailable, it falls back to polling the controller's profile byte.
+- On Windows the app subscribes to `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI` and takes EC light-control ownership through `LENOVO_GAMEZONE_DATA.SetLightControlOwner`, matching Lenovo Legion Toolkit.
 - The Fn+Space indicator in the profile row shows whether the listener is active.
 - The embedded controller's own cycle is three built-in lighting profiles plus off. While the app is running, its listener owns the shortcut and cycles the four app profiles plus Off. With the app closed, only the controller's native three-profiles-plus-off cycle is visible.
 
@@ -379,6 +380,7 @@ Editing the active profile applies it immediately. Editing an inactive profile s
 - `Permission denied` on Windows: close Lenovo Vantage or Legion Toolkit, then reconnect.
 - `No Wayland or X11 display is available`: launch the GUI from the desktop session, not a bare TTY.
 - GUI starts but the keyboard ignores changes: check `loq-rgb status`, confirm `Access: read/write`, and verify the listener with `loq-rgb hotkey`.
+- Windows presets change in the app but not on the keyboard: close Lenovo Vantage and Legion Toolkit, then press Reconnect. The app selects the HID collection with a 33-byte feature report and calls `SetLightControlOwner`; another Lenovo service holding the lighting will block both.
 - Fn+Space does not change the profile: confirm the app window is running, then run `loq-rgb hotkey` and press the key once. On Windows, verify the WMI event class exists with `Get-CimClass -Namespace root/WMI -ClassName LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT`.
 - Login restore failed on Linux: inspect `journalctl --user -u loq-rgb.service -b`, then run `loq-rgb apply-saved` manually.
 - Login restore failed on Windows: confirm `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\loq-rgb.vbs` exists and points at the current executable.

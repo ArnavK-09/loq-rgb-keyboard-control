@@ -40,6 +40,8 @@ enum Command {
     InstallStartup,
     #[cfg(target_os = "windows")]
     UninstallStartup,
+    #[cfg(target_os = "windows")]
+    Diagnose,
 }
 
 #[derive(Subcommand)]

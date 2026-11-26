@@ -192,10 +192,10 @@ The Linux implementation mirrors the vendor behavior:
 The Windows implementation uses the same model with platform-native pieces:
 
 - Four app profiles plus Off are persisted in `%APPDATA%\loq-rgb\config.json`.
-- The controller is enumerated through SetupAPI's HID device interfaces and matched by vendor ID plus the shared product-ID table.
+- The controller is enumerated through SetupAPI's HID device interfaces and matched by vendor ID plus the shared product-ID table. The lighting collection is identified by a 33-byte feature report, the same criterion Legion Toolkit uses.
+- The app takes EC light-control ownership with `LENOVO_GAMEZONE_DATA.SetLightControlOwner(1)` before applying state, and again after a hotkey event. Without this, the embedded controller can keep or reclaim lighting control and HID writes appear to do nothing.
 - Feature reports are sent and read with `HidD_SetFeature` / `HidD_GetFeature`, using the same 33-byte `0xCC 0x16` payload.
 - The light-profile event is consumed from the `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` extrinsic WMI class in the `ROOT\WMI` namespace, which is the same class Lenovo Legion Toolkit listens to.
-- If the WMI class or subscription is unavailable, the listener polls the controller's profile byte and treats a change as a shortcut press.
 - Login restore is a hidden VBS launcher in the per-user Startup folder that runs `loq-rgb apply-saved`.
 
 On the LOQ 15IRX9 the lighting-profile shortcut is `Fn+Space`; `Fn+Q` controls performance mode and emits different GameZone events (the observed thermal/smart-fan notify IDs are not the light-profile ID). The listener follows the Lenovo lighting WMI event.

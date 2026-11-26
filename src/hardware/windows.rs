@@ -10,8 +10,9 @@ use windows::{
                 SetupDiGetDeviceInterfaceDetailW,
             },
             HumanInterfaceDevice::{
-                HIDD_ATTRIBUTES, HidD_GetAttributes, HidD_GetFeature, HidD_GetHidGuid,
-                HidD_GetProductString, HidD_SetFeature,
+                HIDD_ATTRIBUTES, HIDP_CAPS, HidD_FreePreparsedData, HidD_GetAttributes,
+                HidD_GetFeature, HidD_GetHidGuid, HidD_GetPreparsedData, HidD_GetProductString,
+                HidD_SetFeature, HidP_GetCaps, PHIDP_PREPARSED_DATA,
             },
         },
         Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE},
@@ -62,7 +63,8 @@ pub fn discover() -> Result<DeviceInfo, HardwareError> {
     };
     let list = SetupDiList(list);
 
-    let mut candidates = Vec::new();
+    let mut preferred = None;
+    let mut fallback = None;
     let mut denied = None;
     let mut index = 0u32;
     loop {
@@ -101,7 +103,7 @@ pub fn discover() -> Result<DeviceInfo, HardwareError> {
         }
         let product = product_string(handle);
         let model = model_for(attributes.ProductID).unwrap_or("Lenovo four-zone");
-        candidates.push(DeviceInfo {
+        let info = DeviceInfo {
             path: PathBuf::from(&path),
             display: product
                 .clone()
@@ -110,25 +112,29 @@ pub fn discover() -> Result<DeviceInfo, HardwareError> {
             product_id: attributes.ProductID,
             model,
             hid_name: product.unwrap_or_else(|| model.to_string()),
-        });
+        };
+        let lighting_collection =
+            feature_report_length(handle) == Some(protocol::REPORT_LEN as u16);
+        let responds = !lighting_collection && probe(handle);
         unsafe {
             let _ = CloseHandle(handle);
         }
-    }
-
-    for candidate in &candidates {
-        if let Ok(handle) = open_handle(&candidate.path.to_string_lossy()) {
-            let responds = probe(handle);
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            if responds {
-                return Ok(candidate.clone());
-            }
+        if lighting_collection {
+            return Ok(info);
+        }
+        if responds && preferred.is_none() {
+            preferred = Some(info.clone());
+        }
+        if fallback.is_none() {
+            fallback = Some(info);
         }
     }
-    if let Some(candidate) = candidates.into_iter().next() {
-        return Ok(candidate);
+
+    if let Some(info) = preferred {
+        return Ok(info);
+    }
+    if let Some(info) = fallback {
+        return Ok(info);
     }
     if let Some(path) = denied {
         return Err(HardwareError::PermissionDenied { path });
@@ -283,6 +289,19 @@ fn product_string(handle: HANDLE) -> Option<String> {
         .unwrap_or(buffer.len());
     let value = String::from_utf16_lossy(&buffer[..length]);
     (!value.is_empty()).then_some(value)
+}
+
+fn feature_report_length(handle: HANDLE) -> Option<u16> {
+    let mut preparsed = PHIDP_PREPARSED_DATA::default();
+    if !unsafe { HidD_GetPreparsedData(handle, &mut preparsed) } {
+        return None;
+    }
+    let mut caps = HIDP_CAPS::default();
+    let status = unsafe { HidP_GetCaps(preparsed, &mut caps) };
+    unsafe {
+        let _ = HidD_FreePreparsedData(preparsed);
+    }
+    (status.0 >= 0).then_some(caps.FeatureReportByteLength)
 }
 
 fn probe(handle: HANDLE) -> bool {
