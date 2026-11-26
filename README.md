@@ -1,4 +1,8 @@
+<p align="center"><img src="assets/loq-rgb.svg" width="112" alt="LOQ RGB Control icon"></p>
+
 # LOQ RGB Control
+
+**Version 0.0.1 · [ArnavK-09](https://github.com/ArnavK-09) · [Repository](https://github.com/ArnavK-09/loq-rgb-keyboard-control)**
 
 A Linux control panel for the four-zone RGB keyboard on Lenovo LOQ laptops. The app is GUI-only: launch it from the application menu or run `loq-rgb` with no arguments. There is no user-facing CLI.
 
@@ -127,9 +131,13 @@ sudo udevadm trigger --subsystem-match=hidraw
 install -Dm644 packaging/loq-rgb.service "$HOME/.config/systemd/user/loq-rgb.service"
 install -Dm644 packaging/loq-rgb.desktop "$HOME/.local/share/applications/loq-rgb.desktop"
 install -Dm644 assets/loq-rgb.svg "$HOME/.local/share/icons/hicolor/scalable/apps/loq-rgb.svg"
+for size in 128 256 512; do
+    install -Dm644 "assets/loq-rgb-$size.png" "$HOME/.local/share/icons/hicolor/${size}x${size}/apps/loq-rgb.png"
+done
 systemctl --user daemon-reload
 systemctl --user enable loq-rgb.service
 systemctl --user start loq-rgb.service || true
+gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 ```
 
 ## Run the app
