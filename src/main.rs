@@ -36,8 +36,6 @@ enum Command {
     },
     #[command(subcommand)]
     Profile(ProfileCommand),
-    #[cfg(target_os = "linux")]
-    Sync,
     #[cfg(target_os = "windows")]
     InstallStartup,
     #[cfg(target_os = "windows")]
@@ -118,8 +116,6 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         Command::Status => status(),
         Command::Hotkey { all } => hotkey_test(all),
         Command::Profile(command) => profile_command(command),
-        #[cfg(target_os = "linux")]
-        Command::Sync => sync_daemon(),
         #[cfg(target_os = "windows")]
         Command::InstallStartup => startup::install(),
         #[cfg(target_os = "windows")]
@@ -142,68 +138,6 @@ fn apply_saved() -> Result<(), Box<dyn Error>> {
             config.active + 1,
             config.current().name
         );
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn sync_daemon() -> Result<(), Box<dyn Error>> {
-    use std::time::{Duration, Instant};
-
-    let _lock = loq_rgb::hotkey_lock::HotkeyLock::acquire_blocking()?;
-    let path = paths::config_file()?;
-    let config = load_or_create(&path)?;
-    let mut controller = LightingController::connect();
-    let _ = controller.apply(&config.effective_state());
-    println!("LOQ RGB sync: listening for the light-profile key");
-
-    loop {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        hotkey::spawn(sender);
-        let mut last_change: Option<Instant> = None;
-        loop {
-            match receiver.recv() {
-                Ok(HotkeyEvent::Ready) => {}
-                Ok(HotkeyEvent::LightProfileChanged) => {
-                    let now = Instant::now();
-                    if last_change
-                        .is_some_and(|last| now.duration_since(last) < Duration::from_millis(250))
-                    {
-                        continue;
-                    }
-                    last_change = Some(now);
-                    if let Err(error) = advance_and_apply(&path, &mut controller) {
-                        eprintln!("LOQ RGB sync: {error}");
-                    }
-                }
-                Ok(HotkeyEvent::Unavailable(error)) => {
-                    eprintln!("LOQ RGB sync: {error}");
-                    break;
-                }
-                Ok(HotkeyEvent::AcpiEvent { .. }) => {}
-                Err(_) => break,
-            }
-        }
-        std::thread::sleep(Duration::from_secs(2));
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn advance_and_apply(
-    path: &Path,
-    controller: &mut LightingController,
-) -> Result<(), Box<dyn Error>> {
-    let mut config = load_or_create(path)?;
-    config.advance();
-    config.save(path)?;
-    if !controller.is_connected() {
-        controller.reconnect();
-    }
-    controller.apply(&config.effective_state())?;
-    if config.off {
-        println!("LOQ RGB sync: off");
-    } else {
-        println!("LOQ RGB sync: profile {}", config.active + 1);
     }
     Ok(())
 }

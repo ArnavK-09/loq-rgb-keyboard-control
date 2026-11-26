@@ -200,13 +200,14 @@ The Windows implementation uses the same model with platform-native pieces:
 
 On the LOQ 15IRX9 the lighting-profile shortcut is `Fn+Space`; `Fn+Q` controls performance mode and emits different GameZone events (the observed thermal/smart-fan notify IDs are not the light-profile ID). The listener follows the Lenovo lighting WMI event.
 
-The Linux build keeps the shortcut alive without the GUI:
+The Linux build has no resident listener:
 
-- `loq-rgb sync` is a long-running daemon that owns the ACPI listener.
-- A runtime `flock` lock ensures exactly one listener across the GUI and the daemon. The daemon takes the lock at login; the GUI tries the same lock and, if it is held, does not listen.
-- The daemon reloads the config for every event, advances it, saves it, and applies the new state. This keeps the saved state current while the GUI is closed, so opening the GUI does not revert to a stale profile.
-- The GUI watches the config file by content hash and updates its profile row and preview when the daemon changes it.
+- Fn+Space is handled only while the GUI is open, by the ACPI listener.
+- A runtime `flock` lock prevents two GUI instances from both listening.
+- With the GUI closed the embedded controller runs its own three-profiles-plus-off cycle, and the app cannot record those changes.
 - Consumer-side debouncing ignores a second event within 250 ms so a press/release pair cannot skip Off or advance twice.
+
+The controller exposes three feature reports: `0x5A` (16 bytes), `0x07` (191 bytes), and `0xCC` (32 payload bytes). Only `0xCC` has a documented lighting payload. No public HID or WMI command writes the controller’s stored profile slots, which is why Vantage, Legion Toolkit, and this project all keep custom presets in software and re-apply them. The controller’s own three profiles and Off are firmware-defined and persist; arbitrary zone colors do not.
 
 ## Sources
 

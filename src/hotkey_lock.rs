@@ -1,7 +1,7 @@
 use std::io;
 
 #[cfg(target_os = "linux")]
-use std::{fs, fs::File, os::fd::AsRawFd, path::PathBuf, thread, time::Duration};
+use std::{fs, fs::File, os::fd::AsRawFd, path::PathBuf};
 
 #[cfg(target_os = "linux")]
 pub struct HotkeyLock {
@@ -33,15 +33,6 @@ impl HotkeyLock {
             }
         }
     }
-
-    pub fn acquire_blocking() -> io::Result<Self> {
-        loop {
-            if let Some(lock) = Self::try_acquire()? {
-                return Ok(lock);
-            }
-            thread::sleep(Duration::from_millis(500));
-        }
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -70,9 +61,5 @@ pub struct HotkeyLock;
 impl HotkeyLock {
     pub fn try_acquire() -> io::Result<Option<Self>> {
         Ok(Some(Self))
-    }
-
-    pub fn acquire_blocking() -> io::Result<Self> {
-        Ok(Self)
     }
 }

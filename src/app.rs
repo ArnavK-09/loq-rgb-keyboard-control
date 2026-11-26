@@ -132,8 +132,7 @@ impl AppView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (config_path, mut config, storage_error) = load_config();
         config.normalize();
-        let mut controller = LightingController::connect();
-        let _ = controller.apply(&config.effective_state());
+        let controller = LightingController::connect();
 
         let (hotkey_lock, owns_hotkeys) = match HotkeyLock::try_acquire() {
             Ok(Some(lock)) => (Some(lock), true),
