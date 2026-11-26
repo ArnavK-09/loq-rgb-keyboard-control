@@ -42,14 +42,10 @@ impl LightingController {
     pub fn connect() -> Self {
         match discover() {
             Ok(info) => match Ite8295::open(info.clone()) {
-                Ok(device) => {
-                    let controller = Self {
-                        device: Some(device),
-                        state: ConnectionState::Connected(info),
-                    };
-                    controller.take_ownership();
-                    controller
-                }
+                Ok(device) => Self {
+                    device: Some(device),
+                    state: ConnectionState::Connected(info),
+                },
                 Err(error) => Self {
                     device: None,
                     state: unavailable(error),
@@ -68,7 +64,6 @@ impl LightingController {
                 Ok(device) => {
                     self.device = Some(device);
                     self.state = ConnectionState::Connected(info);
-                    self.take_ownership();
                     true
                 }
                 Err(error) => {
@@ -82,13 +77,6 @@ impl LightingController {
                 self.state = unavailable(error);
                 false
             }
-        }
-    }
-
-    pub fn take_ownership(&self) {
-        #[cfg(target_os = "windows")]
-        if self.device.is_some() {
-            let _ = crate::light_control::take_ownership();
         }
     }
 

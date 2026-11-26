@@ -2,7 +2,6 @@
 set -euo pipefail
 
 systemctl --user disable --now loq-rgb.service 2>/dev/null || true
-systemctl --user disable --now loq-rgb-sync.service 2>/dev/null || true
 rm -f "$HOME/.config/systemd/user/loq-rgb.service"
 rm -f "$HOME/.config/systemd/user/loq-rgb-sync.service"
 rm -f "$HOME/.local/share/applications/loq-rgb.desktop"

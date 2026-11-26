@@ -3,7 +3,5 @@ pub mod controller;
 pub mod hardware;
 pub mod hotkey;
 pub mod hotkey_lock;
-#[cfg(target_os = "windows")]
-pub mod light_control;
 pub mod lighting;
 pub mod paths;

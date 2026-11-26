@@ -136,10 +136,11 @@ The keyboard firmware does not reliably remember software-set colors across a po
 1. Persist the desired state in userspace.
 2. Re-send the complete HID feature report after login.
 
-This project uses a systemd user service, not a daemon. The service is `Type=oneshot` and runs:
+This project uses a systemd user service, not a daemon. The service is `Type=oneshot`, sets `LOQ_RGB_APPLY_SAVED=1`, and starts the normal binary:
 
 ```text
-/usr/local/bin/loq-rgb apply-saved
+Environment=LOQ_RGB_APPLY_SAVED=1
+ExecStart=%h/.local/bin/loq-rgb
 ```
 
 It exits after one feature report. The GUI does not need to be running.
@@ -177,7 +178,7 @@ The UI never opens a hidraw node. It owns a `LightingController` whose only publ
 
 ## Lenovo profile sync
 
-Lenovo Vantage and Lenovo Legion Toolkit both keep the four RGB preset descriptions in software. Legion Toolkit stores them in `rgb_keyboard.json`, and its controller writes the selected description through the same `0xCC 0x16` feature report used by this project. The keyboard reports a profile counter and a light-profile WMI event, but no public command writes the four firmware slots. Legion Toolkit subscribes to the light-profile event on Windows as `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` in `ROOT\WMI`.
+Lenovo Vantage and Lenovo Legion Toolkit both keep the four RGB preset descriptions in software. Legion Toolkit stores them in `rgb_keyboard.json`, and its controller writes the selected description through the same `0xCC 0x16` feature report used by this project. The keyboard reports a profile counter and a light-profile WMI event, but no public command writes the four firmware slots. 
 
 The Linux implementation mirrors the vendor behavior:
 
@@ -188,15 +189,6 @@ The Linux implementation mirrors the vendor behavior:
 - The new profile is applied immediately through the HID feature report.
 - The EC's native counter has three on profiles and one off state. The app provides four color profiles plus Off by reapplying its own state after the firmware changes, matching the Vantage/Legion Toolkit ownership model.
 - If netlink setup fails, the GUI reports `Fn sync off` and continues normally.
-
-The Windows implementation uses the same model with platform-native pieces:
-
-- Four app profiles plus Off are persisted in `%APPDATA%\loq-rgb\config.json`.
-- The controller is enumerated through SetupAPI's HID device interfaces and matched by vendor ID plus the shared product-ID table. The lighting collection is identified by a 33-byte feature report, the same criterion Legion Toolkit uses.
-- The app takes EC light-control ownership with `LENOVO_GAMEZONE_DATA.SetLightControlOwner(1)` before applying state, and again after a hotkey event. Without this, the embedded controller can keep or reclaim lighting control and HID writes appear to do nothing.
-- Feature reports are sent and read with `HidD_SetFeature` / `HidD_GetFeature`, using the same 33-byte `0xCC 0x16` payload.
-- The light-profile event is consumed from the `LENOVO_GAMEZONE_LIGHT_PROFILE_CHANGE_EVENT` extrinsic WMI class in the `ROOT\WMI` namespace, which is the same class Lenovo Legion Toolkit listens to.
-- Login restore is a hidden VBS launcher in the per-user Startup folder that runs `loq-rgb apply-saved`.
 
 On the LOQ 15IRX9 the lighting-profile shortcut is `Fn+Space`; `Fn+Q` controls performance mode and emits different GameZone events (the observed thermal/smart-fan notify IDs are not the light-profile ID). The listener follows the Lenovo lighting WMI event.
 

@@ -4,7 +4,8 @@ After=graphical-session.target
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/loq-rgb apply-saved
+Environment=LOQ_RGB_APPLY_SAVED=1
+ExecStart=%h/.local/bin/loq-rgb
 TimeoutStartSec=10
 
 [Install]

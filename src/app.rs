@@ -44,10 +44,7 @@ const FEATURED_COLORS: [u32; 8] = [
 ];
 
 pub fn run() -> Result<(), Box<dyn Error>> {
-    #[cfg(target_os = "linux")]
     ensure_display()?;
-    #[cfg(target_os = "windows")]
-    detach_console();
     let application = platform_application();
     application.with_assets(gpui_kit::assets::Assets).run(|cx| {
         gpui_kit::init(cx);
@@ -78,7 +75,6 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn ensure_display() -> Result<(), Box<dyn Error>> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
         return Err(
@@ -89,25 +85,11 @@ fn ensure_display() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn platform_application() -> gpui::Application {
     if std::env::var_os("DISPLAY").is_some() {
         gpui_kit::platform::linux(gpui::WindowingModes::X11)
     } else {
         gpui_kit::application()
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn platform_application() -> gpui::Application {
-    gpui_kit::application()
-}
-
-#[cfg(target_os = "windows")]
-fn detach_console() {
-    use windows::Win32::System::Console::FreeConsole;
-    unsafe {
-        let _ = FreeConsole();
     }
 }
 
@@ -280,14 +262,12 @@ impl AppView {
 
     fn select_profile(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.select(index).is_ok() {
-            self.controller.take_ownership();
             self.sync_profile_controls(window, cx);
             self.after_change(cx);
         }
     }
 
     fn advance_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.controller.take_ownership();
         self.config.advance();
         self.sync_profile_controls(window, cx);
         self.after_change(cx);
@@ -372,11 +352,9 @@ impl AppView {
 
     fn persist(&mut self) {
         let Some(path) = &self.config_path else {
-            self.storage_error = Some(if cfg!(target_os = "linux") {
-                "No configuration directory is available. Set HOME or XDG_CONFIG_HOME.".to_string()
-            } else {
-                "No configuration directory is available. Set APPDATA or USERPROFILE.".to_string()
-            });
+            self.storage_error = Some(
+                "No configuration directory is available. Set HOME or XDG_CONFIG_HOME.".to_string(),
+            );
             return;
         };
         match self.config.save(path) {
@@ -507,19 +485,11 @@ impl AppView {
             let (title, detail) = match kind {
                 UnavailableKind::DeviceNotFound => (
                     "Keyboard not found",
-                    if cfg!(target_os = "linux") {
-                        "Check `lsusb -d 048d:` and the supported four-zone PIDs.".to_string()
-                    } else {
-                        "Check Device Manager for the Lenovo HID lighting device.".to_string()
-                    },
+                    "Check `lsusb -d 048d:` and the supported four-zone PIDs.".to_string(),
                 ),
                 UnavailableKind::PermissionDenied => (
                     "Permission denied",
-                    if cfg!(target_os = "linux") {
-                        "Install the udev rule, then reconnect.".to_string()
-                    } else {
-                        "Close Lenovo Vantage or Legion Toolkit, then reconnect.".to_string()
-                    },
+                    "Install the udev rule, then reconnect.".to_string(),
                 ),
                 UnavailableKind::MalformedResponse => (
                     "Invalid controller response",

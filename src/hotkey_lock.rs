@@ -1,14 +1,15 @@
-use std::io;
+use std::{
+    fs,
+    fs::File,
+    io,
+    os::fd::AsRawFd,
+    path::PathBuf,
+};
 
-#[cfg(target_os = "linux")]
-use std::{fs, fs::File, os::fd::AsRawFd, path::PathBuf};
-
-#[cfg(target_os = "linux")]
 pub struct HotkeyLock {
     file: File,
 }
 
-#[cfg(target_os = "linux")]
 impl HotkeyLock {
     pub fn try_acquire() -> io::Result<Option<Self>> {
         let path = lock_path()?;
@@ -35,7 +36,6 @@ impl HotkeyLock {
     }
 }
 
-#[cfg(target_os = "linux")]
 impl Drop for HotkeyLock {
     fn drop(&mut self) {
         unsafe {
@@ -44,7 +44,6 @@ impl Drop for HotkeyLock {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn lock_path() -> io::Result<PathBuf> {
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(runtime).join("loq-rgb-hotkey.lock"));
@@ -52,14 +51,4 @@ fn lock_path() -> io::Result<PathBuf> {
     let directory = crate::paths::config_directory()
         .map_err(|error| io::Error::new(io::ErrorKind::NotFound, error.to_string()))?;
     Ok(directory.join("hotkey.lock"))
-}
-
-#[cfg(not(target_os = "linux"))]
-pub struct HotkeyLock;
-
-#[cfg(not(target_os = "linux"))]
-impl HotkeyLock {
-    pub fn try_acquire() -> io::Result<Option<Self>> {
-        Ok(Some(Self))
-    }
 }
