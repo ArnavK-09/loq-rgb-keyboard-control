@@ -732,9 +732,9 @@ impl AppView {
                                 div()
                                     .text_xs()
                                     .text_color(if selected {
-                                        zone_color
+                                        rgb(theme::TEXT)
                                     } else {
-                                        rgb(theme::TEXT_DIM).into()
+                                        rgb(theme::TEXT_DIM)
                                     })
                                     .child(ZONE_LABELS[zone]),
                             )
