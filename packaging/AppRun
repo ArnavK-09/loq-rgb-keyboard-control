@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+HERE=$(dirname "$(readlink -f "$0")")
+RULE=/etc/udev/rules.d/72-loq-rgb.rules
+
+if [ ! -f "$RULE" ] && command -v pkexec >/dev/null 2>&1; then
+    pkexec sh -c 'install -Dm644 "$1" /etc/udev/rules.d/72-loq-rgb.rules && udevadm control --reload-rules && udevadm trigger --subsystem-match=hidraw && udevadm settle' sh "$HERE/usr/share/loq-rgb/72-loq-rgb.rules" || true
+fi
+
+exec "$HERE/usr/bin/loq-rgb" "$@"
