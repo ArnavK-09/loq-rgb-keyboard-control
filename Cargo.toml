@@ -6,7 +6,7 @@ repository = "https://github.com/ArnavK-09/loq-rgb-keyboard-control"
 edition = "2024"
 rust-version = "1.92"
 description = "Four-zone RGB keyboard control for Lenovo LOQ laptops on Linux"
-license = "MIT"
+license = "Unlicense"
 
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14" }
