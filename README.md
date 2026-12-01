@@ -5,8 +5,6 @@
     <img alt="LOQ RGB Control" width="450" src="https://raw.githubusercontent.com/ArnavK-09/loq-rgb-keyboard-control/main/assets/loq-rgb.svg" />
 </p>
 
-<p align="center"><code>v0.0.1</code> · Linux · Rust + GPUI</p>
-
 > [!NOTE]
 >
 > **LOQ RGB Control** is a native Linux GUI for the four-zone RGB keyboard found on Lenovo LOQ laptops. It targets the ITE 8295 controller (`048d:c993` on the LOQ 15IRX9) and the wider Lenovo four-zone `0xCC 0x16` HID family. There is no CLI and no background daemon: the window owns the keyboard while it is open.
@@ -25,18 +23,18 @@
 
 ## 🧰 Tech Stack
 
-| Layer | Technology |
-| --- | --- |
-| Language | Rust 2024 (MSRV 1.92) |
-| UI | GPUI `gpui-pre` 0.3.14 + GPUI Kit 0.11 |
-| Windowing | X11 / Wayland (XWayland for native KWin titlebar) |
-| Rendering | Vulkan / OpenGL |
-| Hardware | Linux hidraw with `HIDIOCSFEATURE` / `HIDIOCGFEATURE` ioctls |
-| Discovery | sysfs (`/sys/class/hidraw`) + HID report-descriptor parsing |
-| Hotkey | ACPI generic netlink (`acpi_event` multicast) |
-| Config | `serde` / `serde_json` with atomic file writes |
-| Integration | udev `uaccess` rule, systemd user one-shot service |
-| Packaging | Cargo release binary and AppImage release asset |
+| Layer       | Technology                                                   |
+| ----------- | ------------------------------------------------------------ |
+| Language    | Rust 2024 (MSRV 1.92)                                        |
+| UI          | GPUI `gpui-pre` 0.3.14 + GPUI Kit 0.11                       |
+| Windowing   | X11 / Wayland (XWayland for native KWin titlebar)            |
+| Rendering   | Vulkan / OpenGL                                              |
+| Hardware    | Linux hidraw with `HIDIOCSFEATURE` / `HIDIOCGFEATURE` ioctls |
+| Discovery   | sysfs (`/sys/class/hidraw`) + HID report-descriptor parsing  |
+| Hotkey      | ACPI generic netlink (`acpi_event` multicast)                |
+| Config      | `serde` / `serde_json` with atomic file writes               |
+| Integration | udev `uaccess` rule, systemd user one-shot service           |
+| Packaging   | Cargo release binary and AppImage release asset              |
 
 ## ⚙️ How It Works
 
@@ -95,10 +93,6 @@ getfacl /dev/hidraw* 2>/dev/null | grep -A2 user:
 
 6. **Open a pull request** with a clear description of the change.
 
-## 🙋‍♂️ Issues
-
-Found a bug or need help? Open an issue on the [GitHub repository](https://github.com/ArnavK-09/loq-rgb-keyboard-control/issues) with your laptop model, controller ID (`lsusb -d 048d:`), and the exact behavior.
-
 ## 👤 Author
 
 <table>
@@ -108,20 +102,6 @@ Found a bug or need help? Open an issue on the [GitHub repository](https://githu
     </tr>
   </tbody>
 </table>
-
-## 🛣️ Roadmap
-
-| Task | Status |
-| :---: | :---: |
-| Four-zone color control | 🟢 |
-| Four profiles plus Off | 🟢 |
-| Static / breath / wave / hue effects | 🟢 |
-| Fn+Space sync while the GUI is open | 🟢 |
-| One-shot login restore | 🟢 |
-| AppImage release | 🟢 |
-| Resident Fn+Space daemon | 🔴 |
-| Windows support | 🔴 |
-| Per-key / Spectrum controllers | 🔴 |
 
 ---
 
