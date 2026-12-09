@@ -1,6 +1,6 @@
 [package]
 name = "loq-rgb"
-version = "0.0.1"
+version = "0.0.2"
 authors = ["ArnavK-09"]
 repository = "https://github.com/ArnavK-09/loq-rgb-keyboard-control"
 edition = "2024"
@@ -13,6 +13,7 @@ gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-kit = "=0.11.0"
 gpui-pre-platform = { version = "=0.3.14", default-features = false, features = ["wayland"] }
 libc = "0.2"
+libloading = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"

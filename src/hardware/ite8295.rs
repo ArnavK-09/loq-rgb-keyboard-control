@@ -11,7 +11,6 @@ use super::{HardwareError, discovery::DeviceInfo, protocol};
 const HIDIOC_DIRECTION: u32 = 3;
 const HIDIOC_TYPE: u32 = b'H' as u32;
 const HIDIOCSFEATURE_NR: u32 = 0x06;
-const HIDIOCGFEATURE_NR: u32 = 0x07;
 const IOC_NRSHIFT: u32 = 0;
 const IOC_TYPESHIFT: u32 = 8;
 const IOC_SIZESHIFT: u32 = 16;
@@ -44,6 +43,11 @@ impl Ite8295 {
 
     pub fn apply(&mut self, state: &LightingState) -> Result<(), HardwareError> {
         let payload = protocol::report(state);
+        let _lock = self.lock()?;
+        self.send_report(&payload)
+    }
+
+    fn send_report(&self, payload: &[u8; protocol::REPORT_LEN]) -> Result<(), HardwareError> {
         let request = hid_ioc(HIDIOC_DIRECTION, HIDIOCSFEATURE_NR, payload.len());
         let result = unsafe {
             libc::ioctl(
@@ -52,34 +56,34 @@ impl Ite8295 {
                 payload.as_ptr(),
             )
         };
-        if result < 0 {
+        if result != payload.len() as libc::c_int {
             return Err(HardwareError::Write {
-                source: std::io::Error::last_os_error(),
+                source: if result < 0 {
+                    std::io::Error::last_os_error()
+                } else {
+                    std::io::Error::new(ErrorKind::WriteZero, "Incomplete lighting report")
+                },
             });
         }
         Ok(())
     }
 
-    pub fn read_profile(&self) -> Result<u8, HardwareError> {
-        let mut payload = [0u8; protocol::REPORT_LEN];
-        payload[0] = protocol::REPORT_ID;
-        let request = hid_ioc(HIDIOC_DIRECTION, HIDIOCGFEATURE_NR, payload.len());
-        let result = unsafe {
-            libc::ioctl(
-                self.file.as_raw_fd(),
-                request as libc::c_ulong,
-                payload.as_mut_ptr(),
-            )
-        };
+    fn lock(&self) -> Result<DeviceLock<'_>, HardwareError> {
+        let result = unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_EX) };
         if result < 0 {
-            return Err(HardwareError::Read {
+            return Err(HardwareError::Lock {
                 source: std::io::Error::last_os_error(),
             });
         }
-        if result < 2 || payload[0] != protocol::REPORT_ID {
-            return Err(HardwareError::MalformedResponse);
-        }
-        Ok(payload[1])
+        Ok(DeviceLock(&self.file))
+    }
+}
+
+struct DeviceLock<'a>(&'a File);
+
+impl Drop for DeviceLock<'_> {
+    fn drop(&mut self) {
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
     }
 }
 
@@ -92,11 +96,10 @@ fn hid_ioc(direction: u32, number: u32, length: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{HIDIOC_DIRECTION, HIDIOCGFEATURE_NR, HIDIOCSFEATURE_NR, hid_ioc};
+    use super::{HIDIOC_DIRECTION, HIDIOCSFEATURE_NR, hid_ioc};
 
     #[test]
     fn builds_linux_hidraw_ioctl_requests() {
         assert_eq!(hid_ioc(HIDIOC_DIRECTION, HIDIOCSFEATURE_NR, 33), 0xc0214806);
-        assert_eq!(hid_ioc(HIDIOC_DIRECTION, HIDIOCGFEATURE_NR, 33), 0xc0214807);
     }
 }

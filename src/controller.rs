@@ -7,7 +7,6 @@ use crate::{
 pub enum UnavailableKind {
     DeviceNotFound,
     PermissionDenied,
-    MalformedResponse,
     Other,
 }
 
@@ -16,9 +15,6 @@ impl UnavailableKind {
         match error {
             HardwareError::DeviceNotFound => Self::DeviceNotFound,
             HardwareError::PermissionDenied { .. } => Self::PermissionDenied,
-            HardwareError::MalformedResponse | HardwareError::Read { .. } => {
-                Self::MalformedResponse
-            }
             _ => Self::Other,
         }
     }
@@ -106,15 +102,18 @@ impl LightingController {
         &self.state
     }
 
-    pub fn is_connected(&self) -> bool {
-        matches!(self.state, ConnectionState::Connected(_))
+    pub fn keyboard_active(&self) -> Result<bool, String> {
+        if let ConnectionState::Connected(info) = &self.state
+            && info.path.exists()
+        {
+            return crate::session::keyboard_active(&info.path);
+        }
+        let info = discover().map_err(|error| error.to_string())?;
+        crate::session::keyboard_active(&info.path)
     }
 
-    pub fn device(&self) -> Option<&DeviceInfo> {
-        match &self.state {
-            ConnectionState::Connected(info) => Some(info),
-            ConnectionState::Unavailable { .. } => None,
-        }
+    pub fn is_connected(&self) -> bool {
+        matches!(self.state, ConnectionState::Connected(_))
     }
 }
 

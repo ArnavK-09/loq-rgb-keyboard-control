@@ -31,10 +31,8 @@ pub enum HardwareError {
     },
     #[error("The keyboard controller is unavailable: {message}")]
     Unavailable { message: String },
-    #[error("The keyboard controller returned a malformed feature report")]
-    MalformedResponse,
-    #[error("The keyboard controller did not return its current lighting profile: {source}")]
-    Read {
+    #[error("Could not lock the keyboard controller: {source}")]
+    Lock {
         #[source]
         source: std::io::Error,
     },

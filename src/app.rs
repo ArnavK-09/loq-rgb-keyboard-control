@@ -1,10 +1,4 @@
-use std::{
-    collections::hash_map::DefaultHasher,
-    error::Error,
-    hash::{Hash, Hasher},
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
-};
+use std::{error::Error, path::PathBuf, time::Duration};
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, ElementId, FontWeight, Hsla, InteractiveElement as _,
@@ -23,21 +17,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use crate::theme;
 use crate::ui::keyboard::KeyboardView;
 use loq_rgb::{
-    config::{Config, ConfigError, PROFILE_COUNT},
+    config::{Config, ConfigError, ConfigRevision, ConfigTransaction, PROFILE_COUNT},
     controller::{ConnectionState, LightingController, UnavailableKind},
-    hotkey::{self, HotkeyEvent},
-    hotkey_lock::HotkeyLock,
+    hotkey_lock::{FnSyncState, HotkeyLock},
     lighting::{Brightness, Effect, LightingState, Rgb, ZONE_COUNT},
-    paths,
+    paths, startup, sync,
 };
 
 const ZONE_LABELS: [&str; ZONE_COUNT] = ["1  Left", "2  Mid left", "3  Mid right", "4  Numpad"];
-#[derive(Clone, Debug)]
-enum FnSyncState {
-    Starting,
-    Ready,
-    Unavailable(String),
-}
 
 const FEATURED_COLORS: [u32; 8] = [
     0x8b7cff, 0x22d3ee, 0x34d399, 0xfbbf24, 0xfb7185, 0xf472b6, 0x60a5fa, 0xffffff,
@@ -96,9 +83,10 @@ fn platform_application() -> gpui::Application {
 struct AppView {
     config: Config,
     config_path: Option<PathBuf>,
-    config_signature: u64,
+    config_revision: Option<ConfigRevision>,
     controller: LightingController,
     storage_error: Option<String>,
+    startup_error: Option<String>,
     zone_pickers: [gpui::Entity<ColorPickerState>; ZONE_COUNT],
     selected_zone: usize,
     visual_colors: [Hsla; ZONE_COUNT],
@@ -106,22 +94,36 @@ struct AppView {
     effect_phase: f32,
     fn_sync: FnSyncState,
     transition_id: u64,
-    _hotkey_lock: Option<HotkeyLock>,
+    _listener: Option<sync::WindowListener>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AppView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (config_path, mut config, storage_error) = load_config();
-        config.normalize();
         let controller = LightingController::connect();
-
-        let (hotkey_lock, owns_hotkeys) = match HotkeyLock::try_acquire() {
-            Ok(Some(lock)) => (Some(lock), true),
-            Ok(None) => (None, false),
-            Err(_) => (None, true),
+        let (config_path, mut config, mut storage_error) = load_config();
+        config.normalize();
+        let startup_error = startup::register_appimage()
+            .err()
+            .map(|error| error.to_string());
+        let listener = config_path
+            .as_deref()
+            .map(sync::WindowListener::start)
+            .transpose();
+        let (listener, initial_status) = match listener {
+            Ok(listener) => (listener.flatten(), HotkeyLock::status()),
+            Err(error) => (None, FnSyncState::Unavailable(error.to_string())),
         };
-        let config_signature = config_path.as_deref().and_then(signature_of).unwrap_or(0);
+        let mut config_revision = None;
+        if let Some(path) = config_path.as_deref() {
+            match ConfigTransaction::open(path) {
+                Ok(transaction) => {
+                    config = transaction.config.clone();
+                    config_revision = ConfigRevision::read(path).ok();
+                }
+                Err(error) => storage_error = Some(error.to_string()),
+            }
+        }
 
         let zone_pickers = [
             new_picker(window, cx, config.state().zones[0]),
@@ -134,86 +136,36 @@ impl AppView {
             subscriptions.push(cx.subscribe_in(
                 picker,
                 window,
-                move |this, _, event: &ColorPickerEvent, _, cx| {
+                move |this, _, event: &ColorPickerEvent, window, cx| {
                     if let ColorPickerEvent::Change(Some(color)) = event {
-                        this.set_zone_color(zone, *color, cx);
+                        this.set_zone_color(zone, *color, window, cx);
                     }
                 },
             ));
         }
-        let visual_colors = config.state().display_colors().map(hsla_from_rgb);
-        let visual_brightness = visual_level(*config.state());
+        let visual_colors = config.effective_state().display_colors().map(hsla_from_rgb);
+        let visual_brightness = visual_level(config.effective_state());
 
         let view = Self {
             config,
             config_path,
-            config_signature,
+            config_revision,
             controller,
             storage_error,
+            startup_error,
             zone_pickers,
             selected_zone: 0,
             visual_colors,
             visual_brightness,
             effect_phase: 0.0,
-            fn_sync: if owns_hotkeys {
-                FnSyncState::Starting
-            } else {
-                FnSyncState::Ready
-            },
+            fn_sync: initial_status,
             transition_id: 0,
-            _hotkey_lock: hotkey_lock,
+            _listener: listener,
             _subscriptions: subscriptions,
         };
         Self::start_effect_animation(cx);
-        if owns_hotkeys {
-            Self::start_hotkey_sync(cx);
-        } else {
-            Self::start_config_watch(cx);
-        }
+        Self::start_config_watch(cx);
         view
-    }
-
-    fn start_hotkey_sync(cx: &mut Context<Self>) {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        hotkey::spawn(sender);
-        cx.spawn(async move |weak, cx| {
-            let mut last_change: Option<Instant> = None;
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(80))
-                    .await;
-                while let Ok(event) = receiver.try_recv() {
-                    match event {
-                        HotkeyEvent::Ready => {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.fn_sync = FnSyncState::Ready;
-                                cx.notify();
-                            });
-                        }
-                        HotkeyEvent::Unavailable(error) => {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.fn_sync = FnSyncState::Unavailable(error);
-                                cx.notify();
-                            });
-                        }
-                        HotkeyEvent::LightProfileChanged => {
-                            let now = Instant::now();
-                            if last_change.is_some_and(|last| {
-                                now.duration_since(last) < Duration::from_millis(250)
-                            }) {
-                                continue;
-                            }
-                            last_change = Some(now);
-                            let _ = weak.update_in(cx, |this, window, cx| {
-                                this.advance_profile(window, cx);
-                            });
-                        }
-                        HotkeyEvent::AcpiEvent { .. } => {}
-                    }
-                }
-            }
-        })
-        .detach();
     }
 
     fn start_config_watch(cx: &mut Context<Self>) {
@@ -223,21 +175,26 @@ impl AppView {
                     .timer(Duration::from_millis(350))
                     .await;
                 let updated = weak.update_in(cx, |this, window, cx| {
+                    let status = HotkeyLock::status();
+                    if this.fn_sync != status {
+                        this.fn_sync = status;
+                        cx.notify();
+                    }
                     let Some(path) = this.config_path.clone() else {
                         return false;
                     };
-                    let Some(signature) = signature_of(&path) else {
+                    let Ok(revision) = ConfigRevision::read(&path) else {
                         return true;
                     };
-                    if signature == this.config_signature {
+                    if Some(revision) == this.config_revision {
                         return true;
                     }
-                    let Ok(mut config) = Config::load(&path) else {
+                    let Ok(transaction) = ConfigTransaction::open(&path) else {
                         return true;
                     };
-                    config.normalize();
-                    this.config = config;
-                    this.config_signature = signature;
+                    this.config = transaction.config.clone();
+                    this.config_revision = ConfigRevision::read(&path).ok();
+                    drop(transaction);
                     this.sync_profile_controls(window, cx);
                     let (colors, brightness) = visual_target(this.config.effective_state());
                     this.animate_to(colors, brightness, cx);
@@ -261,16 +218,13 @@ impl AppView {
     }
 
     fn select_profile(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.config.select(index).is_ok() {
-            self.sync_profile_controls(window, cx);
-            self.after_change(cx);
-        }
-    }
-
-    fn advance_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.config.advance();
-        self.sync_profile_controls(window, cx);
-        self.after_change(cx);
+        self.change_config(
+            |config| {
+                let _ = config.select(index);
+            },
+            window,
+            cx,
+        );
     }
 
     fn start_effect_animation(cx: &mut Context<Self>) {
@@ -284,7 +238,7 @@ impl AppView {
                 };
                 cx.background_executor().timer(delay).await;
                 let updated = weak.update(cx, |this, cx| {
-                    let running = this.config.state().enabled
+                    let running = this.config.effective_state().enabled
                         && !matches!(this.config.state().effect, Effect::Static);
                     if running {
                         this.effect_phase = (this.effect_phase + 0.06) % std::f32::consts::TAU;
@@ -301,69 +255,116 @@ impl AppView {
         .detach();
     }
 
-    fn set_zone_color(&mut self, zone: usize, color: Hsla, cx: &mut Context<Self>) {
+    fn set_zone_color(
+        &mut self,
+        zone: usize,
+        color: Hsla,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.selected_zone = zone;
-        self.config.set_zone(zone, rgb_from_hsla(color));
-        self.after_change(cx);
+        self.edit_profile(|state| state.zones[zone] = rgb_from_hsla(color), window, cx);
     }
 
-    fn set_brightness(&mut self, brightness: Brightness, cx: &mut Context<Self>) {
-        self.config.set_brightness(brightness);
-        self.after_change(cx);
+    fn set_brightness(
+        &mut self,
+        brightness: Brightness,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_profile(|state| state.brightness = brightness, window, cx);
     }
 
-    fn set_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
-        self.config.set_effect(effect);
-        self.after_change(cx);
+    fn set_effect(&mut self, effect: Effect, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_profile(|state| state.effect = effect, window, cx);
     }
 
-    fn set_speed(&mut self, speed: u8, cx: &mut Context<Self>) {
-        self.config.set_speed(speed);
-        self.after_change(cx);
+    fn set_speed(&mut self, speed: u8, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_profile(|state| state.speed = speed, window, cx);
     }
 
-    fn toggle_power(&mut self, cx: &mut Context<Self>) {
-        if self.config.effective_state().enabled {
-            self.config.off = true;
-        } else {
-            self.config.off = false;
-            self.config.state_mut().enabled = true;
+    fn edit_profile(
+        &mut self,
+        edit: impl FnOnce(&mut LightingState),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = self.config.active;
+        let displayed_off = self.config.off;
+        self.change_config(
+            |config| config.edit_profile(index, displayed_off, edit),
+            window,
+            cx,
+        );
+    }
+
+    fn toggle_power(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_config(
+            |config| {
+                if config.effective_state().enabled {
+                    config.off = true;
+                } else {
+                    config.off = false;
+                    config.state_mut().enabled = true;
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn retry_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.controller.reconnect();
+        self.change_config(|_| {}, window, cx);
+    }
+
+    fn change_config(
+        &mut self,
+        change: impl FnOnce(&mut Config),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let transaction = self
+            .config_path
+            .as_deref()
+            .ok_or_else(|| "No configuration directory is available.".to_string())
+            .and_then(|path| ConfigTransaction::open(path).map_err(|error| error.to_string()));
+        match transaction {
+            Ok(mut transaction) => {
+                let revision = self
+                    .config_path
+                    .as_deref()
+                    .and_then(|path| ConfigRevision::read(path).ok());
+                if self.storage_error.is_some() && revision == self.config_revision {
+                    transaction.config = self.config.clone();
+                }
+                change(&mut transaction.config);
+                self.storage_error = transaction.save().err().map(|error| error.to_string());
+                self.config_revision = self
+                    .config_path
+                    .as_deref()
+                    .and_then(|path| ConfigRevision::read(path).ok());
+                if self
+                    .controller
+                    .apply(&transaction.config.effective_state())
+                    .is_ok()
+                    && self.storage_error.is_none()
+                    && let Some(revision) = self.config_revision
+                {
+                    let _ = transaction.record_applied(revision);
+                }
+                self.config = transaction.config;
+            }
+            Err(error) => {
+                change(&mut self.config);
+                self.storage_error = Some(error);
+                let _ = self.controller.apply(&self.config.effective_state());
+            }
         }
-        self.after_change(cx);
-    }
-
-    fn retry_connection(&mut self, cx: &mut Context<Self>) {
-        if self.controller.reconnect() {
-            let _ = self.controller.apply(self.config.state());
-        }
-        cx.notify();
-    }
-
-    fn after_change(&mut self, cx: &mut Context<Self>) {
-        let normalized = self.config.state().normalized();
-        *self.config.state_mut() = normalized;
-        let state = self.config.effective_state();
-        let _ = self.controller.apply(&state);
-        self.persist();
-        let (colors, brightness) = visual_target(state);
+        self.sync_profile_controls(window, cx);
+        let (colors, brightness) = visual_target(self.config.effective_state());
         self.animate_to(colors, brightness, cx);
         cx.notify();
-    }
-
-    fn persist(&mut self) {
-        let Some(path) = &self.config_path else {
-            self.storage_error = Some(
-                "No configuration directory is available. Set HOME or XDG_CONFIG_HOME.".to_string(),
-            );
-            return;
-        };
-        match self.config.save(path) {
-            Ok(()) => {
-                self.storage_error = None;
-                self.config_signature = signature_of(path).unwrap_or(0);
-            }
-            Err(error) => self.storage_error = Some(error.to_string()),
-        }
     }
 
     fn animate_to(
@@ -464,7 +465,9 @@ impl AppView {
                                 .size(px(14.))
                                 .text_color(rgb(theme::TEXT_MUTED))
                                 .into_any_element(),
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.retry_connection(cx)),
+                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.retry_connection(window, cx)
+                            }),
                         ))
                     })
                     .child(icon_button(
@@ -475,7 +478,9 @@ impl AppView {
                         } else {
                             rgb(theme::TEXT_DIM).into()
                         }),
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_power(cx)),
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.toggle_power(window, cx)
+                        }),
                     )),
             )
     }
@@ -490,10 +495,6 @@ impl AppView {
                 UnavailableKind::PermissionDenied => (
                     "Permission denied",
                     "Install the udev rule, then reconnect.".to_string(),
-                ),
-                UnavailableKind::MalformedResponse => (
-                    "Invalid controller response",
-                    "Reconnect or power-cycle the keyboard controller.".to_string(),
                 ),
                 UnavailableKind::Other => ("Controller error", message.clone()),
             };
@@ -521,7 +522,11 @@ impl AppView {
                     .into_any_element(),
             );
         }
-        if let FnSyncState::Unavailable(error) = &self.fn_sync {
+        if let Some((title, error)) = match &self.fn_sync {
+            FnSyncState::Unavailable(error) => Some(("Fn sync off", error)),
+            FnSyncState::Unsaved(error) => Some(("Preset selection unsaved", error)),
+            _ => None,
+        } {
             return Some(
                 h_flex()
                     .gap(px(12.))
@@ -532,7 +537,7 @@ impl AppView {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(theme::WARNING))
-                            .child("Fn sync off"),
+                            .child(title),
                     )
                     .child(
                         div()
@@ -571,7 +576,13 @@ impl AppView {
                     .into_any_element(),
             );
         }
-        None
+        self.startup_error.as_ref().map(|error| {
+            div()
+                .text_xs()
+                .text_color(rgb(theme::WARNING))
+                .child(error.clone())
+                .into_any_element()
+        })
     }
 
     fn render_preview(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -595,6 +606,7 @@ impl AppView {
     fn render_profiles(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (sync_color, sync_label) = match &self.fn_sync {
             FnSyncState::Ready => (rgb(theme::SUCCESS), "Fn+Space"),
+            FnSyncState::Unsaved(_) => (rgb(theme::WARNING), "Fn+Space"),
             FnSyncState::Starting => (rgb(theme::TEXT_DIM), "Fn sync"),
             FnSyncState::Unavailable(_) => (rgb(theme::DANGER), "Fn sync off"),
         };
@@ -745,16 +757,16 @@ impl AppView {
                         "brightness-low",
                         "Low",
                         brightness == Brightness::Low,
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.set_brightness(Brightness::Low, cx)
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.set_brightness(Brightness::Low, window, cx)
                         }),
                     ))
                     .child(segment(
                         "brightness-high",
                         "High",
                         brightness == Brightness::High,
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.set_brightness(Brightness::High, cx)
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.set_brightness(Brightness::High, window, cx)
                         }),
                     )),
             )
@@ -769,8 +781,8 @@ impl AppView {
                             ("effect", candidate.index()),
                             candidate.short_label(),
                             candidate == effect,
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.set_effect(candidate, cx)
+                            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.set_effect(candidate, window, cx)
                             }),
                         )
                     })),
@@ -786,8 +798,8 @@ impl AppView {
                                 ("speed", candidate as usize),
                                 candidate.to_string(),
                                 candidate == speed,
-                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.set_speed(candidate, cx)
+                                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.set_speed(candidate, window, cx)
                                 }),
                             )
                         })),
@@ -812,7 +824,9 @@ impl Render for AppView {
                     .when_some(self.render_notice(), |this, notice| this.child(notice))
                     .child(self.render_preview(cx))
                     .child(self.render_profiles(cx))
-                    .child(self.render_color_row(cx))
+                    .when(self.config.state().effect.uses_zone_colors(), |this| {
+                        this.child(self.render_color_row(cx))
+                    })
                     .child(self.render_controls(cx)),
             )
     }
@@ -928,26 +942,24 @@ fn segment(
 }
 
 fn load_config() -> (Option<PathBuf>, Config, Option<String>) {
+    let default = Config::default();
     let path = match paths::config_file() {
         Ok(path) => path,
-        Err(error) => return (None, Config::default(), Some(error.to_string())),
+        Err(error) => return (None, default, Some(error.to_string())),
     };
     match Config::load(&path) {
         Ok(config) => (Some(path), config, None),
         Err(ConfigError::NotFound { .. }) => {
-            let config = Config::default();
-            let error = config.save(&path).err().map(|error| error.to_string());
-            (Some(path), config, error)
+            match ConfigTransaction::open(&path).and_then(|mut transaction| {
+                transaction.save()?;
+                Ok(transaction.config.clone())
+            }) {
+                Ok(config) => (Some(path), config, None),
+                Err(error) => (Some(path), default, Some(error.to_string())),
+            }
         }
-        Err(error) => (Some(path), Config::default(), Some(error.to_string())),
+        Err(error) => (Some(path), default, Some(error.to_string())),
     }
-}
-
-fn signature_of(path: &Path) -> Option<u64> {
-    let bytes = std::fs::read(path).ok()?;
-    let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    Some(hasher.finish())
 }
 
 fn visual_target(state: LightingState) -> ([Hsla; ZONE_COUNT], f32) {

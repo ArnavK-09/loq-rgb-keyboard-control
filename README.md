@@ -7,19 +7,19 @@
 
 > [!NOTE]
 >
-> **LOQ RGB Control** is a native Linux GUI for the four-zone RGB keyboard found on Lenovo LOQ laptops. It targets the ITE 8295 controller (`048d:c993` on the LOQ 15IRX9) and the wider Lenovo four-zone `0xCC 0x16` HID family. There is no CLI and no background daemon: the window owns the keyboard while it is open.
+> **LOQ RGB Control** is a native Linux GUI for the four-zone RGB keyboard found on Lenovo LOQ laptops. It targets the ITE 8295 controller (`048d:c993` on the LOQ 15IRX9) and the wider Lenovo four-zone `0xCC 0x16` HID family. It provides four custom app presets, each with its own effect, colors, brightness, and speed.
 
 ## 🌟 Features
 
 - **Four independent zones** — edit left, mid-left, mid-right, and numpad colors separately.
-- **Four profiles plus Off** — select, edit, rename, and persist profiles from the window.
+- **Four custom presets plus Off** — choose any supported effect independently for each preset.
 - **Hardware effects** — static, breathing, wave-left, wave-right, and hue cycle.
 - **Two brightness levels** — the controller exposes low and high only.
 - **Live keyboard preview** — full LOQ layout with animated outlines and legends.
-- **Fn+Space sync** — the Lenovo lighting-profile event advances `1 → 2 → 3 → 4 → Off → 1` while the GUI is open.
-- **Login restore** — a one-shot systemd user service re-sends the saved state, then exits.
-- **No daemon** — no resident listener, no background process.
-- **Graceful failures** — missing device, missing udev permission, and malformed responses are reported in the window.
+- **Fn+Space sync** — cycles Profile 1 → Profile 2 → Profile 3 → Profile 4 → Off while the background listener is running.
+- **Saved settings** — presets are stored in `~/.config/loq-rgb/config.json` and the selected preset is restored at login and when the app opens.
+- **Background preset sync** — a small listener starts at login and keeps custom Fn+Space cycling available after the window closes. It opens no window.
+- **Graceful failures** — missing device, missing udev permission, and write failures are reported in the window.
 
 ## 🧰 Tech Stack
 
@@ -29,23 +29,25 @@
 | UI          | GPUI `gpui-pre` 0.3.14 + GPUI Kit 0.11                       |
 | Windowing   | X11 / Wayland (XWayland for native KWin titlebar)            |
 | Rendering   | Vulkan / OpenGL                                              |
-| Hardware    | Linux hidraw with `HIDIOCSFEATURE` / `HIDIOCGFEATURE` ioctls |
+| Hardware    | Linux hidraw with `HIDIOCSFEATURE` ioctl |
 | Discovery   | sysfs (`/sys/class/hidraw`) + HID report-descriptor parsing  |
-| Hotkey      | ACPI generic netlink (`acpi_event` multicast)                |
+| Hotkey      | ACPI netlink in the background listener  |
 | Config      | `serde` / `serde_json` with atomic file writes               |
-| Integration | udev `uaccess` rule, systemd user one-shot service           |
+| Integration | udev `uaccess` rule; background preset service |
 | Packaging   | Cargo release binary and AppImage release asset              |
 
 ## ⚙️ How It Works
 
 1. **Discovery** — the app scans `/sys/class/hidraw`, matches vendor `048d` and the supported four-zone product IDs, then parses each report descriptor for the vendor collection `0xFF89` / usage `0x00CC`. This avoids hardcoding a `/dev/hidrawN` number.
 2. **Protocol** — lighting is a 33-byte feature report beginning `0xCC 0x16`, containing effect, speed, brightness, four RGB zone triples, and wave-direction flags. Off is sent as effect `0x00` with zero brightness.
-3. **State** — four profiles plus Off are stored in `~/.config/loq-rgb/config.json`. Every color, brightness, effect, speed, and power change applies immediately and is saved atomically.
-4. **Hotkey** — an ACPI generic-netlink listener subscribes to the kernel `acpi_event` group. It reads the Lenovo light-profile WMI notify ID from sysfs (on the LOQ 15IRX9 it is `0xD8`) and advances the app profile on each event. Duplicate events within 250 ms are ignored.
-5. **Ownership** — the embedded controller exposes three firmware profiles plus Off, but no public command stores arbitrary custom presets. The app keeps its presets in userspace and re-sends the live report, matching Lenovo Vantage and Legion Toolkit behavior.
-6. **Login restore** — a `Type=oneshot` systemd user service runs the binary with `LOQ_RGB_APPLY_SAVED=1`, sends one report, and exits. It is not a daemon.
+3. **State** — each of the four app presets has an independent effect, four zone colors, brightness, and speed. Edits are saved in `$XDG_CONFIG_HOME/loq-rgb/config.json`, or `~/.config/loq-rgb/config.json` by default, and applied immediately. Static and Breathing use custom zone colors; Wave and Hue use firmware rainbow colors.
+4. **Hotkey** — a background listener receives the Lenovo Fn+Space ACPI event, reloads the saved configuration, and applies the next custom preset. Duplicate events within 250 ms are ignored. The window follows changes made by the listener and shows its connection status. The window and background process use the same listener. It reads the keyboard’s seat from udev and checks its active user through logind or elogind. If that lookup fails, the window shows the error and automatic lighting pauses until it succeeds. Switching back to your desktop restores your selected preset.
+5. **Persistence** — the listener restores the selected preset at login and remains running after the window closes. Presets are saved on disk, not permanently programmed into the controller. Custom cycling is available during your desktop session, including after reboot and login.
+6. **Startup** — the AppImage registers `~/.config/autostart/loq-rgb-restore.desktop` with `LOQ_RGB_SYNC=1`. Opening the AppImage also starts the listener if needed. Keep it installed at the registered path; opening it after moving it updates that path and preserves a disabled autostart setting. The source installer provides the equivalent `loq-rgb.service`. `LOQ_RGB_APPLY_SAVED=1` remains available for a single restore-and-exit operation.
 
 ## 🛡️ Setup: udev rule
+
+On its first launch, the AppImage requests administrator authentication if the udev rule is missing. It reads the bundled rule before elevation, installs it into `/etc/udev/rules.d/72-loq-rgb.rules`, reloads udev, and refreshes hidraw permissions. This avoids the earlier failure where the elevated process could not read the AppImage mount. Cancelling authentication still opens the app, which reports missing access.
 
 The controller is a hidraw device. Access is granted to the active desktop session with a `uaccess` rule, without adding the user to the broad `input` group.
 

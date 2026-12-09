@@ -14,10 +14,6 @@ pub const SUPPORTED_PRODUCTS: &[(u16, &str)] = &[
     (0xc995, "Lenovo Legion Pro 2024 four-zone"),
 ];
 
-pub fn supported_devices() -> &'static [(u16, &'static str)] {
-    SUPPORTED_PRODUCTS
-}
-
 pub fn model_for(product_id: u16) -> Option<&'static str> {
     SUPPORTED_PRODUCTS
         .iter()

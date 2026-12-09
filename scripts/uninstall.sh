@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-systemctl --user disable --now loq-rgb.service 2>/dev/null || true
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/loq-rgb-restore.desktop"
+systemctl --user stop loq-rgb.service loq-rgb-sync.service 2>/dev/null || true
+systemctl --user disable loq-rgb.service loq-rgb-sync.service 2>/dev/null || true
+config_directory="${XDG_CONFIG_HOME:-$HOME/.config}/loq-rgb"
+if [ -d "$config_directory" ]; then
+    stop_request=$(mktemp "$config_directory/.sync-stop.XXXXXX")
+    mv -f -- "$stop_request" "$config_directory/sync.stop"
+fi
+sync_lock="${XDG_RUNTIME_DIR:-$config_directory}/loq-rgb-sync.lock"
+if [ -f "$sync_lock" ]; then
+    if ! flock --exclusive --timeout 5 "$sync_lock" true; then
+        printf '%s\n' 'The background listener did not stop. Log out and retry uninstalling.' >&2
+        exit 1
+    fi
+fi
 rm -f "$HOME/.config/systemd/user/loq-rgb.service"
 rm -f "$HOME/.config/systemd/user/loq-rgb-sync.service"
 rm -f "$HOME/.local/share/applications/loq-rgb.desktop"

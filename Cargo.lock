@@ -3849,12 +3849,13 @@ dependencies = [
 
 [[package]]
 name = "loq-rgb"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",
  "libc",
+ "libloading",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

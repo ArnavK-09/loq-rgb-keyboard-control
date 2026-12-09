@@ -15,8 +15,6 @@ pub struct DeviceInfo {
     pub display: String,
     pub vendor_id: u16,
     pub product_id: u16,
-    pub model: &'static str,
-    pub hid_name: String,
 }
 
 impl DeviceInfo {
@@ -59,9 +57,9 @@ fn discover_in(root: &Path) -> Result<DeviceInfo, HardwareError> {
         if vendor_id != VENDOR_ID {
             continue;
         }
-        let Some(model) = model_for(product_id) else {
+        if model_for(product_id).is_none() {
             continue;
-        };
+        }
         let descriptor = match fs::read(device_dir.join("report_descriptor")) {
             Ok(descriptor) => descriptor,
             Err(_) => continue,
@@ -70,11 +68,6 @@ fn discover_in(root: &Path) -> Result<DeviceInfo, HardwareError> {
             continue;
         }
 
-        let hid_name = uevent
-            .lines()
-            .find_map(|line| line.strip_prefix("HID_NAME="))
-            .unwrap_or("ITE RGB keyboard")
-            .to_string();
         let display = format!("/dev/{name}");
 
         return Ok(DeviceInfo {
@@ -82,8 +75,6 @@ fn discover_in(root: &Path) -> Result<DeviceInfo, HardwareError> {
             display,
             vendor_id,
             product_id,
-            model,
-            hid_name,
         });
     }
 

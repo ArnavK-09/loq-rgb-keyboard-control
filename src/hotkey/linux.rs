@@ -31,15 +31,15 @@ const LIGHT_PROFILE_GUID: &str = "D320289E-8FEA-41E0-86F9-811D83151B5F";
 const LIGHT_PROFILE_FALLBACK_TYPES: [u32; 3] = [0x00d8, 0x00e6, 0xe600];
 const RECV_BUFFER_BYTES: usize = 8192;
 
-pub fn spawn(tx: Sender<HotkeyEvent>, verbose: bool) {
+pub fn spawn(tx: Sender<HotkeyEvent>) {
     thread::spawn(move || {
-        if let Err(error) = listen(&tx, verbose) {
+        if let Err(error) = listen(&tx) {
             let _ = tx.send(HotkeyEvent::Unavailable(error));
         }
     });
 }
 
-fn listen(tx: &Sender<HotkeyEvent>, verbose: bool) -> Result<(), String> {
+fn listen(tx: &Sender<HotkeyEvent>) -> Result<(), String> {
     let socket = NetlinkSocket::open()?;
     let family = resolve_family(&socket)?;
     socket.join_group(family.group_id)?;
@@ -56,17 +56,6 @@ fn listen(tx: &Sender<HotkeyEvent>, verbose: bool) -> Result<(), String> {
             Err(error) => return Err(format!("ACPI event socket read failed: {error}")),
         };
         for event in acpi_events(&buffer[..received], family.id) {
-            if verbose
-                && tx
-                    .send(HotkeyEvent::AcpiEvent {
-                        device_class: String::from_utf8_lossy(event.device_class).into_owned(),
-                        bus_id: String::from_utf8_lossy(event.bus_id).into_owned(),
-                        event_type: event.event_type,
-                    })
-                    .is_err()
-            {
-                return Ok(());
-            }
             if is_light_profile_event(&event, &light_profile_types)
                 && tx.send(HotkeyEvent::LightProfileChanged).is_err()
             {
@@ -404,6 +393,54 @@ impl Drop for NetlinkSocket {
     fn drop(&mut self) {
         unsafe {
             libc::close(self.fd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{acpi_events, is_light_profile_event};
+
+    fn notification() -> Vec<u8> {
+        let mut bytes = vec![0u8; 68];
+        bytes[..4].copy_from_slice(&68u32.to_ne_bytes());
+        bytes[4..6].copy_from_slice(&42u16.to_ne_bytes());
+        bytes[16] = 1;
+        bytes[20..22].copy_from_slice(&48u16.to_ne_bytes());
+        bytes[22..24].copy_from_slice(&1u16.to_ne_bytes());
+        bytes[24..27].copy_from_slice(b"wmi");
+        bytes[44..54].copy_from_slice(b"PNP0C14:04");
+        bytes[60..64].copy_from_slice(&0xd8u32.to_ne_bytes());
+        bytes[64..68].copy_from_slice(&1u32.to_ne_bytes());
+        bytes
+    }
+
+    #[test]
+    fn recognizes_lighting_notifications_and_filters_unrelated_events() {
+        let mut bytes = notification();
+        let events = acpi_events(&bytes, 42);
+        assert_eq!(events.len(), 1);
+        assert!(is_light_profile_event(&events[0], &[0xd8]));
+        assert!(!is_light_profile_event(&events[0], &[0xd9]));
+        assert!(acpi_events(&bytes, 43).is_empty());
+        bytes[24..27].copy_from_slice(b"key");
+        assert!(!is_light_profile_event(
+            &acpi_events(&bytes, 42)[0],
+            &[0xd8]
+        ));
+        bytes[24..27].copy_from_slice(b"wmi");
+        bytes[44..51].copy_from_slice(b"PNP0000");
+        assert!(!is_light_profile_event(
+            &acpi_events(&bytes, 42)[0],
+            &[0xd8]
+        ));
+    }
+
+    #[test]
+    fn ignores_truncated_notifications() {
+        let bytes = notification();
+        for length in 0..bytes.len() {
+            assert!(acpi_events(&bytes[..length], 42).is_empty());
         }
     }
 }

@@ -1,12 +1,14 @@
 [Unit]
-Description=Apply saved LOQ RGB keyboard lighting
+Description=Restore LOQ RGB presets and handle Fn+Space
 After=graphical-session.target
+PartOf=graphical-session.target
 
 [Service]
-Type=oneshot
-Environment=LOQ_RGB_APPLY_SAVED=1
+Type=simple
+Environment=LOQ_RGB_SYNC=1
 ExecStart=%h/.local/bin/loq-rgb
-TimeoutStartSec=10
+Restart=on-failure
+RestartSec=2
 
 [Install]
 WantedBy=graphical-session.target

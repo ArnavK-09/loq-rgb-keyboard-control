@@ -13,22 +13,6 @@ impl Rgb {
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }
-
-    pub fn from_hex(value: &str) -> Option<Self> {
-        let value = value.strip_prefix('#').unwrap_or(value);
-        if value.len() != 6 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        Some(Self {
-            r: u8::from_str_radix(&value[0..2], 16).ok()?,
-            g: u8::from_str_radix(&value[2..4], 16).ok()?,
-            b: u8::from_str_radix(&value[4..6], 16).ok()?,
-        })
-    }
-
-    pub fn to_hex(self) -> String {
-        format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,16 +45,6 @@ impl Effect {
         }
     }
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Static => "Static",
-            Self::Breath => "Breathing",
-            Self::WaveLeft => "Wave left",
-            Self::WaveRight => "Wave right",
-            Self::Hue => "Hue cycle",
-        }
-    }
-
     pub const fn short_label(self) -> &'static str {
         match self {
             Self::Static => "Solid",
@@ -78,16 +52,6 @@ impl Effect {
             Self::WaveLeft => "Wave L",
             Self::WaveRight => "Wave R",
             Self::Hue => "Hue",
-        }
-    }
-
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::Static => "Your four zone colors, held steady.",
-            Self::Breath => "Zone colors fade in and out together.",
-            Self::WaveLeft => "A rainbow wave sweeps left to right.",
-            Self::WaveRight => "A rainbow wave sweeps right to left.",
-            Self::Hue => "The firmware cycles smoothly through hues.",
         }
     }
 
@@ -133,13 +97,6 @@ impl Brightness {
         }
     }
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Low => "Low",
-            Self::High => "High",
-        }
-    }
-
     pub const fn level(self) -> f32 {
         match self {
             Self::Low => 0.58,
@@ -180,13 +137,6 @@ impl LightingState {
         self
     }
 
-    pub fn with_zone_color(mut self, zone: usize, color: Rgb) -> Self {
-        if let Some(slot) = self.zones.get_mut(zone) {
-            *slot = color;
-        }
-        self
-    }
-
     pub fn display_colors(self) -> [Rgb; ZONE_COUNT] {
         if self.enabled {
             self.zones
@@ -198,12 +148,7 @@ impl LightingState {
 
 #[cfg(test)]
 mod tests {
-    use super::{Brightness, Effect, LightingState, Rgb};
-
-    #[test]
-    fn formats_hex_colors_in_uppercase() {
-        assert_eq!(Rgb::new(0x7c, 0x5c, 0xff).to_hex(), "#7C5CFF");
-    }
+    use super::{Brightness, Effect, LightingState};
 
     #[test]
     fn normalizes_speed_into_hardware_range() {

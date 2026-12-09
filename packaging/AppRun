@@ -4,8 +4,22 @@ set -eu
 HERE=$(dirname "$(readlink -f "$0")")
 RULE=/etc/udev/rules.d/72-loq-rgb.rules
 
-if [ ! -f "$RULE" ] && command -v pkexec >/dev/null 2>&1; then
-    pkexec sh -c 'install -Dm644 "$1" /etc/udev/rules.d/72-loq-rgb.rules && udevadm control --reload-rules && udevadm trigger --subsystem-match=hidraw && udevadm settle' sh "$HERE/usr/share/loq-rgb/72-loq-rgb.rules" || true
+if [ "${LOQ_RGB_APPLY_SAVED:-0}" != 1 ] && [ "${LOQ_RGB_SYNC:-0}" != 1 ] && [ ! -f "$RULE" ] && command -v pkexec >/dev/null 2>&1; then
+    if ! rule_contents=$(cat "$HERE/usr/share/loq-rgb/72-loq-rgb.rules") ||
+        ! pkexec sh -eu -c '
+            rule=$1
+            mkdir -p "${rule%/*}"
+            temporary=$(mktemp "${rule}.XXXXXX")
+            trap '\''rm -f -- "$temporary"'\'' EXIT
+            printf "%s\n" "$2" > "$temporary"
+            chmod 644 "$temporary"
+            mv -f -- "$temporary" "$rule"
+            udevadm control --reload-rules
+            udevadm trigger --subsystem-match=hidraw
+            udevadm settle
+        ' sh "$RULE" "$rule_contents"; then
+        printf '%s\n' 'LOQ RGB could not set up keyboard access through udev.' >&2
+    fi
 fi
 
 exec "$HERE/usr/bin/loq-rgb" "$@"

@@ -20,7 +20,7 @@ done
 
 systemctl --user daemon-reload
 systemctl --user enable loq-rgb.service
-systemctl --user start loq-rgb.service || true
+systemctl --user restart loq-rgb.service || true
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$HOME/.local/share/applications"
